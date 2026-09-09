@@ -149,6 +149,10 @@ def main():
             "task.env.numEnvs=1",
             f"task.env.object.type={args_cli.object_name}",
             "task.env.object.sampleProb=[1.0]",
+            "task.env.randomization.randomizeMass=False",
+            "task.env.randomization.randomizeCOM=False",
+            "task.env.randomization.randomizeFriction=False",
+            "task.env.randomization.randomizePDGains=False",
             f"checkpoint={checkpoint_path}",
         ] + extra_overrides
         cfg = hydra.compose(config_name="config", overrides=overrides)
@@ -227,10 +231,15 @@ def main():
 
     print(f"[collect] task={args_cli.task} object={object_name} control_dt={control_dt:.4f}s output={output_root}")
 
+    # No-contact tactile baseline is a fixed sensor property, not a per-episode one -- capture
+    # it once here, before the *first* `env.reset()` ever samples a (contacting) grasp-cache
+    # pose, rather than re-capturing it (contaminated by that episode's grasp contact) on
+    # every reset. See `capture_initial_tactile_render`'s docstring.
+    raw_env.capture_initial_tactile_render()
+
     for ep in range(args_cli.num_episodes):
         writer = EpisodeWriter(output_root, ep, camera_name=args_cli.camera_name)
         obs_dict = env.reset()
-        raw_env.capture_initial_tactile_render()
 
         base_pos = raw_env.hand.data.root_pos_w[0].detach().cpu().numpy()
         base_quat = raw_env.hand.data.root_quat_w[0].detach().cpu().numpy()
