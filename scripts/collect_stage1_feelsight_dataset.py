@@ -85,6 +85,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--scene_cam_target at this same radius/height (see build_scene_camera_cfgs)",
     )
     parser.add_argument("--scene_cam_target", type=float, nargs=3, default=(0.0, 0.0, 0.5), metavar=("X", "Y", "Z"), help="default matches the hand's fixed base position")
+    parser.add_argument(
+        "--save_video", action=argparse.BooleanOptionalAction, default=True,
+        help="save episode.mp4 with RGB/depth/segmentation for one scene view and all fingertips (default: enabled)",
+    )
+    parser.add_argument(
+        "--video_camera_view", choices=list(DEFAULT_CAMERA_VIEWS), default=None,
+        help="representative video view; must be in --camera_views (default: front if available, otherwise first view)",
+    )
     parser.add_argument("--scene_cam_width", type=int, default=640)
     parser.add_argument("--scene_cam_height", type=int, default=480)
     parser.add_argument("--tactile_width", type=int, default=320, help="pre-portrait width: saved tactile height (native render is 640x480)")
@@ -117,6 +125,8 @@ def main():
     parser = build_arg_parser()
     AppLauncher.add_app_launcher_args(parser)
     args_cli = parser.parse_args(argv)
+    if args_cli.save_video and args_cli.video_camera_view is not None and args_cli.video_camera_view not in args_cli.camera_views:
+        parser.error("--video_camera_view must be included in --camera_views")
 
     if not args_cli.enable_cameras:
         raise SystemExit(
@@ -318,6 +328,9 @@ def main():
         writer.finalize(object_name=object_name, object_mesh=object_mesh,
                         digit_info=capture.digit_info, realsense_intrinsics=capture.scene_intrinsics)
         gt_sdf_path = write_gt_sdf(writer.dir, gt_mesh, voxel_size=args_cli.gt_sdf_voxel_size)
+        if args_cli.save_video:
+            video_path = writer.save_video(fps=1.0 / control_dt, camera_name=args_cli.video_camera_view)
+            print(f"[collect] episode {ep}: saved video to {video_path}")
         print(f"[collect] episode {ep}: wrote {writer.frame_idx} frames to {writer.dir} (+ {gt_sdf_path.name})")
 
     raw_env.close()
