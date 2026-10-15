@@ -11,3 +11,5 @@ gym
 tensorboard
 tensorboardx
 wandb
+trimesh
+rtree

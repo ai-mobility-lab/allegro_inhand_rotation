@@ -616,6 +616,7 @@ class AllegroHandHoraEnv(DirectRLEnv):
         num_scales = len(self.randomize_scale_list) if self.randomize_scale else 1
         per_env_scale = np.zeros(num_envs, dtype=np.float32)
         per_env_asset_cfgs = []
+        self._object_shape_names = []
         self._mesh_usd_cache = {}
         object_rigid_props = hora_sim_cfg.build_rigid_body_props(self.cfg.hora_sim_dict, disable_gravity=False)
         object_collision_props = hora_sim_cfg.build_collision_props(self.cfg.hora_sim_dict)
@@ -650,6 +651,7 @@ class AllegroHandHoraEnv(DirectRLEnv):
             # each env's chosen shape is resolved into its own spawn cfg up front).
             type_id = int(np.random.choice(len(self.object_type_list), p=self.object_type_prob))
             spec = self.object_shape_specs[self.object_type_list[type_id]]
+            self._object_shape_names.append(self.object_type_list[type_id])
             shape_kwargs = dict(rigid_props=object_rigid_props, collision_props=object_collision_props, mass_props=object_mass_props)
             if spec["kind"] == "cuboid":
                 sx, sy, sz = spec["size"]
