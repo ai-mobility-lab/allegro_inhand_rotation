@@ -18,8 +18,6 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             name.endswith("_elastomer") for name in self.fingertip_link_names
         ):
             raise ValueError("Contact Hora requires four fingertip elastomer links")
-        # if env_cfg["hora"]["privInfoDim"] != 25:
-        #     raise ValueError("Contact Hora requires 9 object + 12 normal force + 4 friction magnitude privileged observations")
         self.contact_force_max = float(env_cfg["contact"]["forceMax"])
         self.contact_reward_scale = float(env_cfg["reward"]["fingertipContactRewardScale"])
         self.friction_force_max = float(env_cfg["contact"]["frictionForceMax"])

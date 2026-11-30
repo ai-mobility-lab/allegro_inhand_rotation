@@ -104,7 +104,7 @@ scripts/dataset_collection/neuralfeels_export.py:64 implements contact = finite(
 
 s = slide(3, 'From policy rollouts to NeuralFeels datasets',
           'New Stage 1 and Stage 2 collectors export synchronized vision, touch, kinematics and object ground truth.',
-          '[5] collect_stage{1,2}_feelsight_dataset.py   [6] dataset_collection/{neuralfeels_export,legacy_tactile,feelsight_writer,gt_sdf}.py')
+          '[5] collect_stage{1,2}_feelsight_dataset.py   [6] dataset_collection/{neuralfeels_export,neuralfeels_compat,feelsight_writer,gt_sdf}.py')
 nodes=[(.5,2.67,'POLICY ROLLOUT','Teacher or adapted student'),(3.58,2.67,'SYNCHRONIZED CAPTURE','4 DIGIT + scene RGB-D'),(6.66,2.67,'FEELSIGHT EXPORT','Images + state + SDF'),(9.74,3.06,'NEURALFEELS INPUT','Existing GT-depth loader')]
 for x,w,label,body in nodes:
     box(s,x,2.13,w,1.02,NAVY)
@@ -120,7 +120,7 @@ card(s,8.84,3.47,3.96,2.63,'03  Timing + ground truth',
 box(s,.5,6.32,12.3,.47,'E3F2EF')
 txt(s,.65,6.40,12,.29,'Research capability: calibrated tactile reconstruction datasets. Performance gains require experimental validation.',14,TEAL,True)
 s.notes_slide.notes_text_frame.text = '''Source [5]: scripts/collect_stage1_feelsight_dataset.py:199,251,299-315 and scripts/collect_stage2_feelsight_dataset.py. Both collectors are new relative to the original repository. Rendering interval is set to 1. DirectRLEnv resets before returning done, so the terminal step is excluded to avoid mixing reset-state imagery into the prior episode. Nonempty short episodes are saved.
-Source [6]: scripts/dataset_collection/neuralfeels_export.py, conventions.py, legacy_tactile.py, feelsight_writer.py, gt_sdf.py and README.md. The export targets existing NeuralFeels loaders in GT tactile-depth mode. Full end-to-end simulator/NeuralFeels execution was not performed for this presentation.
+Source [6]: scripts/dataset_collection/neuralfeels_export.py, conventions.py, neuralfeels_compat.py, feelsight_writer.py, gt_sdf.py and README.md. The export targets existing NeuralFeels loaders in GT tactile-depth mode. Full end-to-end simulator/NeuralFeels execution was not performed for this presentation.
 Export joint numbers: [8,9,10,11,4,5,6,7,0,1,2,3,12,13,14,15]. Index and ring sensor names are swapped. Actual sensor world camera matrices are compared with FK using np.allclose(atol=2e-5, rtol=0); this is a matrix-element tolerance, not an angular error bound. Camera offset relative to housing tip is (-0.002132,0.000021,0.017545) m with quaternion wxyz=(0.5,0.5,-0.5,-0.5).
 Intrinsics come from actual sensors. Resizing uses fx'=sx*fx, fy'=sy*fy, cx'=(cx+0.5)*sx-0.5, cy'=(cy+0.5)*sy-0.5. Native tactile render is 640x480; default exported tactile image is 240x320 (W x H). Scene default is 640x480.
 Tactile depth uses z=depth_uint8/digit_info.depth_scale + digit_info.cam_dist with zero reserved for no contact. The scale and offset are fitted to an episode to avoid saturation. Depth/mask names retain .jpg for existing loaders but payloads are lossless PNG; RGB uses JPEG. Scene metric depth is stored in depth.npz with scale 1. Object ground truth SDF default voxel pitch is 5e-4 m.

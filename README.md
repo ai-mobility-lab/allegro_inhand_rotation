@@ -2,9 +2,9 @@
 
 [한국어](README.md) | [English](README.es.md)
 
-:rocket: initial grasp 생성을 위한 canonical pose 수정 (2026-11-30)
-:rocket: grasp qaultiy 기반 보상 항 추가 (2026-11-20)
-:rocket: 마찰력 기반 보상 항 실험 정리 (2026-10-21)
+:rocket: initial grasp 생성을 위한 canonical pose 수정 (2026-11-30)  
+:rocket: grasp qaultiy 기반 보상 항 추가 (2026-11-20)  
+:rocket: 마찰력 기반 보상 항 실험 정리 (2026-10-21)  
 :rocket: 촉각 센서 접촉 최대화를 위한 새로운 [task 파일](configs/task/LeftAllegroHandDigitContactHora.yaml) 추가 (2026-10-02)  
 :rocket: 촉각 센서 초기화 시 위치 설정 오류 수정(2026-09-14)  
 :rocket: _apply_action 함수 내 오류 수정 및 촉각 센서 오류 수정(2026-09-11)  

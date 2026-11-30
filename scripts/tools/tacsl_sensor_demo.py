@@ -62,7 +62,6 @@ OmegaConf.register_new_resolver(
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_DIGIT_CALIB_DIR = REPO_ROOT / "assets/digit_data"
-print(DEFAULT_DIGIT_CALIB_DIR)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 from .conventions import FINGER_NAMES
-from .legacy_tactile import projection_intrinsics, depth_encoding, rasterize, encode_depth
+from .neuralfeels_compat import depth_encoding, encode_depth
 
 
 # (label substring to match in `idToLabels`, pixel value to paint) -- painted in order, so a
@@ -109,18 +109,12 @@ class EpisodeWriter:
         self.realsense_depth_frames: dict[str, list[np.ndarray]] = {name: [] for name in self.camera_names}
 
     @staticmethod
-    def _save_gray(arr_uint8: np.ndarray, path: Path, quality: int = 95, rotate=False):
-        if rotate:
-            Image.fromarray(arr_uint8, mode="L").rotate(90, expand=True).save(path, quality=quality)
-        else:
-            Image.fromarray(arr_uint8, mode="L").save(path, quality=quality)
+    def _save_gray(arr_uint8: np.ndarray, path: Path, quality: int = 95):
+        Image.fromarray(arr_uint8).save(path, quality=quality)
 
     @staticmethod
-    def _save_rgb(arr_uint8: np.ndarray, path: Path, quality: int, rotate=False):
-        if rotate:
-            Image.fromarray(arr_uint8, mode="RGB").rotate(90, expand=True).save(path, quality=quality)
-        else:
-            Image.fromarray(arr_uint8, mode="RGB").save(path, quality=quality)
+    def _save_rgb(arr_uint8: np.ndarray, path: Path, quality: int):
+        Image.fromarray(arr_uint8).save(path, quality=quality)
 
     def add_step(
         self,
@@ -132,7 +126,9 @@ class EpisodeWriter:
         tactile: dict,
         scene_frames: dict,
     ):
-        """`scene_frames`: one `{"rgb", "depth", "seg", "cam_pose"}` dict per camera name in
+        """`tactile`: per-finger RGB images and negative metric depth (NaN off contact).
+
+        `scene_frames`: one `{"rgb", "depth", "seg", "cam_pose"}` dict per camera name in
         `self.camera_names` (see `dataset_collection.sensors.build_scene_camera_cfgs`)."""
         i = self.frame_idx
         self.times.append(t)
@@ -155,9 +151,7 @@ class EpisodeWriter:
     def finalize(self, object_name: str, object_mesh, digit_info: dict, realsense_intrinsics: dict):
         if not self.frame_idx:
             raise ValueError("Cannot finalize an empty episode")
-        intrinsics = digit_info.get("intrinsics")
-        if intrinsics is None:  # Backward compatibility for virtual-camera samples.
-            intrinsics = projection_intrinsics(self.tactile_frames, digit_info["image_size"])
+        intrinsics = digit_info["intrinsics"]
         scale, cam_dist = depth_encoding(self.tactile_frames, digit_info["depth_scale"])
         # The stock loader computes depth_u8 / depth_scale + cam_dist. Reserve
         # byte zero for no contact and fit the remaining range without saturation.
@@ -165,10 +159,7 @@ class EpisodeWriter:
         for i, frame in enumerate(self.tactile_frames):
             for finger in FINGER_NAMES:
                 sample = frame[finger]
-                if "depth" in sample:
-                    rgb, depth = sample["rgb"], sample["depth"]
-                else:
-                    rgb, depth = rasterize(sample, intrinsics)
+                rgb, depth = sample["rgb"], sample["depth"]
                 encoded, mask = encode_depth(depth, scale, cam_dist)
                 self._save_rgb(rgb, self.dir / "allegro" / finger / "image" / f"{i}.jpg", self.jpg_quality)
                 # OpenCV detects the codec from the header. Keep the filenames the

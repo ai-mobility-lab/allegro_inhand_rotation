@@ -12,7 +12,7 @@ nonempty episode directories to avoid mixing old and new frames.
 ```bash
 python scripts/collect_stage1_feelsight_dataset.py --enable_cameras --headless \
   --checkpoint outputs/LeftAllegroHandDigitHora/dextouch_pear/stage1_nn/best.pth \
-  --output_dir data/feelsight_sim_legacy --num_episodes 2 --episode_steps 300 \
+  --output_dir data/feelsight_sim --num_episodes 2 --episode_steps 300 \
   --camera_views front-left -- task.env.object.type=dextouch_pear
 ```
 
@@ -41,8 +41,37 @@ under `cache/<object>/`; a missing cache must be generated at that scale. These
 defaults can be changed explicitly with Hydra overrides after `--`.
 
 The collector does not need a NeuralFeels checkout. The kinematic chain of NeuralFeels'
-`data/assets/allegro/allegro_digit_left_ball.urdf` is embedded in `legacy_tactile.py`
+`data/assets/allegro/allegro_digit_left_ball.urdf` is embedded in `neuralfeels_compat.py`
 (`ALLEGRO_JOINTS`) and used to check that the simulator cameras match NeuralFeels FK.
+
+## Code layout and asset dependencies
+
+- `sensors.py` constructs the camera rig and tactile sensors.
+- `neuralfeels_export.py` captures images, intrinsics and poses from the simulator.
+- `neuralfeels_compat.py` provides the stock loader's joint/finger mapping, forward
+  kinematics and tactile depth encoding. Its embedded URDF constants require no
+  external URDF file at runtime.
+- `feelsight_writer.py` saves direct RGB/depth images with supplied intrinsics.
+  The old projected point-cloud input and adaptive camera intrinsics are no longer
+  supported; the saved dataset format is unchanged.
+- `gt_sdf.py`, `contact_area.py` and `video.py` handle SDF export, contact-area
+  measurement and video rendering respectively.
+
+Training and collection resolve hand/object assets under this repository's
+`assets/` directory; they do not load meshes or URDFs from a sibling repository.
+The following dependencies still apply:
+
+| Resource | Location and requirement |
+| --- | --- |
+| Allegro hand URDFs and meshes | Tracked in `assets/allegro/`; mesh paths are relative to the local URDF. |
+| DIGIT calibration | `bg.jpg`, `polycalib.npz` and `real_bg.npy` are tracked in `assets/digit_data/`. `--digit_calib_dir` can select another calibration. |
+| YCB/DexTouch object URDFs, meshes and textures | Separately downloaded into `assets/ycb/` and `assets/dextouch/`, both ignored by Git. See the root README's asset download instructions. Required when selecting these object sets. |
+| Converted USD files | Generated under `usd_cache/`. Converter metadata contains absolute source paths; SDF export reads the original object mesh through this metadata, so copying USD files alone is insufficient. Regenerate conversions after moving the checkout. |
+| Nut-pushing demo | `scripts/tools/tacsl_nut_push_demo.py` loads `Factory/factory_nut_m16.usd` from `ISAACLAB_NUCLEUS_DIR`. This hosted asset is not used by either collector. |
+| NeuralFeels reader regression tests | Read Python consumer source from `NEURALFEELS_ROOT` (defaults to `../neuralfeels`). Tests using that source skip when it is unavailable; ordinary collection does not need that checkout. |
+
+Isaac Lab, Isaac Sim and `isaaclab_contrib` remain software dependencies for
+simulation and tactile rendering.
 
 ## Video from an existing episode
 
@@ -162,6 +191,9 @@ matched cameras and direct full-frame image export.
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q scripts/dataset_collection/tests/test_neuralfeels_export.py
 ```
 
-CPU tests exercise the original consumer source without optional SLAM model imports.
-Set `NEURALFEELS_ROOT` if the checkout is not a sibling. The simulator smoke test
-also loads produced files with the actual unmodified NeuralFeels environment.
+CPU tests exercise direct image export and the original consumer source without
+optional SLAM model imports. Set `NEURALFEELS_ROOT` if the checkout is not a sibling;
+consumer-dependent tests skip when it is unavailable. In a ROS-sourced shell,
+set `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` to avoid loading unrelated ROS pytest plugins.
+An end-to-end simulator smoke test additionally needs the Isaac Lab environment,
+a policy checkpoint, its grasp cache and the selected object assets.
