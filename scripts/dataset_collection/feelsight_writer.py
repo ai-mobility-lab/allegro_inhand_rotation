@@ -219,8 +219,6 @@ class EpisodeWriter:
         zero/no contact black. Segmentation shows the saved scene labels and
         tactile contact masks. Tiles preserve each sensor's aspect ratio.
         """
-        import cv2
-
         if not self.frame_idx or not (self.dir / "data.pkl").is_file():
             raise ValueError("Finalize a nonempty episode before saving its video")
         if not np.isfinite(fps) or fps <= 0:
@@ -230,81 +228,8 @@ class EpisodeWriter:
         if camera_name not in self.camera_names:
             raise ValueError(f"Video camera {camera_name!r} is not among {self.camera_names}")
 
-        # Compute a fixed range without stacking another full episode in memory.
-        lower, upper = np.inf, -np.inf
-        for frame in self.realsense_depth_frames[camera_name]:
-            valid = np.isfinite(frame) & (frame < 0)
-            if valid.any():
-                distance = -frame[valid]
-                lower = min(lower, float(distance.min()))
-                upper = max(upper, float(distance.max()))
-        if not np.isfinite(lower):
-            lower = upper = 0.0
+        from .video import render_episode_video
 
-        tile_w, tile_h, label_h = 320, 240, 28
-        size = (tile_w * (1 + len(FINGER_NAMES)), (tile_h + label_h) * 3)
-        path = self.dir / "episode.mp4"
-        # Publish only a fully closed video if reading or encoding fails.
-        temporary = self.dir / "episode.partial.mp4"
-        video = cv2.VideoWriter(str(temporary), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
-        if not video.isOpened():
-            video.release()
-            temporary.unlink(missing_ok=True)
-            raise RuntimeError("Could not open MP4 encoder; install OpenCV with FFmpeg support")
-
-        def read_image(path, gray=False):
-            pixels = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE if gray else cv2.IMREAD_COLOR)
-            if pixels is None:
-                raise OSError(f"Could not read video frame: {path}")
-            return pixels
-
-        def color_depth(encoded, valid):
-            pixels = cv2.applyColorMap(encoded, cv2.COLORMAP_TURBO)
-            pixels[~valid] = 0
-            return pixels
-
-        def put_tile(canvas, pixels, row, column, label, nearest=False):
-            h, w = pixels.shape[:2]
-            scale = min(tile_w / w, tile_h / h)
-            w, h = max(1, round(w * scale)), max(1, round(h * scale))
-            pixels = cv2.resize(pixels, (w, h), interpolation=cv2.INTER_NEAREST if nearest else cv2.INTER_AREA)
-            if pixels.ndim == 2:
-                pixels = cv2.cvtColor(pixels, cv2.COLOR_GRAY2BGR)
-            x = column * tile_w
-            y = row * (tile_h + label_h)
-            cv2.putText(canvas, label, (x + 8, y + 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
-            x += (tile_w - w) // 2
-            y += label_h + (tile_h - h) // 2
-            canvas[y:y+h, x:x+w] = pixels
-
-        try:
-            for i in range(self.frame_idx):
-                canvas = np.zeros((size[1], size[0], 3), dtype=np.uint8)
-                scene_dir = self.dir / "realsense" / camera_name
-                depth = self.realsense_depth_frames[camera_name][i]
-                valid = np.isfinite(depth) & (depth < 0)
-                encoded = np.zeros(depth.shape, dtype=np.uint8)
-                encoded[valid] = np.clip((-depth[valid] - lower) / max(upper - lower, 1e-9) * 254 + 1, 1, 255).astype(np.uint8)
-                scene_images = (
-                    read_image(scene_dir / "image" / f"{i}.jpg"),
-                    color_depth(encoded, valid),
-                    read_image(scene_dir / "seg" / f"{i}.jpg", gray=True),
-                )
-                for row, (pixels, label) in enumerate(zip(scene_images, ("RGB", f"depth {lower:.3f}-{upper:.3f}m", "segmentation"))):
-                    put_tile(canvas, pixels, row, 0, f"{camera_name}: {label}", nearest=row > 0)
-                for column, finger in enumerate(FINGER_NAMES, start=1):
-                    finger_dir = self.dir / "allegro" / finger
-                    rgb = read_image(finger_dir / "image" / f"{i}.jpg")
-                    encoded = read_image(finger_dir / "depth" / f"{i}.jpg", gray=True)
-                    mask = read_image(finger_dir / "mask" / f"{i}.jpg", gray=True)
-                    images = (rgb, color_depth(encoded, mask > 0), mask)
-                    for row, (pixels, label) in enumerate(zip(images, ("RGB", "depth (encoded)", "contact mask"))):
-                        put_tile(canvas, pixels, row, column, f"{finger}: {label}", nearest=row > 0)
-                video.write(canvas)
-        except BaseException:
-            video.release()
-            temporary.unlink(missing_ok=True)
-            raise
-        video.release()
-        temporary.replace(path)
-        return path
+        return render_episode_video(
+            self.dir, self.realsense_depth_frames[camera_name], fps, camera_name,
+        )

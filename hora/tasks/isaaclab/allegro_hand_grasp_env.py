@@ -63,11 +63,33 @@ FINGERTIP_LINK_NAMES = ["link_3_0_tip", "link_7_0_tip", "link_11_0_tip", "link_1
 #     0.005, 1.096, 0.080, 0.150,
 #     0.029, 1.337, 0.285, 0.317,
 # ]
+# CANONICAL_POSE = [
+#     0.082, 1.104, 0.005, 0.029,
+#     1.244, 1.163, 1.096, 1.337,
+#     0.265, 0.953, 0.080, 0.285,
+#     0.298, -0.138, 0.150, 0.317,
+# ]
+# task: LeftAllegroHandDigitGrasp
+# hand: assets/allegro/allegro_digit_left_elastomer.urdf
+# object: ycb_016_pear, scale: 0.8
+# Angles in radians, in runtime articulation joint order.
 CANONICAL_POSE = [
-    0.082, 1.104, 0.005, 0.029,
-    1.244, 1.163, 1.096, 1.337,
-    0.265, 0.953, 0.080, 0.285,
-    0.298, -0.138, 0.150, 0.317,
+    0.082000,  # joint_0_0
+    1.396000,  # joint_12_0
+    0.005000,  # joint_4_0
+    0.029000,  # joint_8_0
+    1.244000,  # joint_1_0
+    1.163000,  # joint_13_0
+    1.096000,  # joint_5_0
+    1.337000,  # joint_9_0
+    0.265000,  # joint_2_0
+    0.602000,  # joint_14_0
+    0.080000,  # joint_6_0
+    0.285000,  # joint_10_0
+    0.298000,  # joint_3_0
+    -0.162000,  # joint_15_0
+    0.150000,  # joint_7_0
+    0.317000,  # joint_11_0
 ]
 
 

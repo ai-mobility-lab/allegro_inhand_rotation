@@ -34,9 +34,48 @@ Without `--checkpoint`, the default is `outputs/<task>/baseline/stageN_nn/best.p
 Without `--object_name`, the object type comes from the task configuration (or a
 `task.env.object.type=...` override after `--`).
 
-The collector reads the target NeuralFeels URDF without modifying it. The default
-is the sibling checkout's `data/assets/allegro/allegro_digit_left_ball.urdf`.
-Use `--neuralfeels_urdf PATH` if that checkout is elsewhere.
+Both collectors disable scale randomization and use `task.env.baseObjScale=0.8`,
+matching evaluation. This is a multiplier on the object's URDF mesh scale, not an
+absolute replacement. Every episode initializes from the matching `s08` grasp cache
+under `cache/<object>/`; a missing cache must be generated at that scale. These
+defaults can be changed explicitly with Hydra overrides after `--`.
+
+The collector does not need a NeuralFeels checkout. The kinematic chain of NeuralFeels'
+`data/assets/allegro/allegro_digit_left_ball.urdf` is embedded in `legacy_tactile.py`
+(`ALLEGRO_JOINTS`) and used to check that the simulator cameras match NeuralFeels FK.
+
+## Video from an existing episode
+
+Run from the repository root with Python, NumPy, and OpenCV installed; Isaac Sim
+is not required:
+
+```bash
+python3 scripts/make_feelsight_video.py /path/to/allegro_inhand_data/feelsight_sim/dextouch_pear/02
+```
+
+This saves `episode.mp4` inside that episode directory at 20 FPS, matching the
+collector's montage: one scene camera plus four fingertips, with RGB, colored
+depth, and segmentation/contact-mask rows. It reads the saved `depth.npz` and
+numbered `0.jpg`, `1.jpg`, ... streams without loading `data.pkl`.
+
+Use `--camera front-left` to select a scene camera, `--fps 30` to change playback
+speed, or `--output /path/to/video.mp4` for a different destination. The default
+camera is `front` if present, otherwise the first camera alphabetically. Existing
+videos require `--overwrite`. Missing or mismatched frame sequences fail with an
+error instead of silently producing an unsynchronized video.
+
+For a large front RealSense RGB panel above a horizontal row of tactile RGB
+images (index, middle, ring, thumb), use:
+
+```bash
+python3 scripts/make_feelsight_rgb_video.py data/feelsight_sim/ycb_016_pear_aug/00
+```
+
+This saves `episode_rgb_tactile.mp4` in the episode directory at 20 FPS and
+960 pixels wide, preserving image aspect ratios and labeling each finger.
+Use `--fps`, `--width` (a multiple of 8), `--output`, or `--overwrite` to
+customize the output. Only the front RGB and four tactile RGB streams are
+required; their numbered frames must match.
 
 ## Camera alignment and image encoding
 

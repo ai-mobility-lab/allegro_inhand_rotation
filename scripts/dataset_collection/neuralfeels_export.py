@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from .conventions import FINGER_NAMES, resized_intrinsics
-from .legacy_tactile import DEFAULT_URDF, EXPORT_JOINT_NUMBERS, LegacyAllegro, SOURCE_FINGERS
+from .legacy_tactile import EXPORT_JOINT_NUMBERS, LegacyAllegro, SOURCE_FINGERS
 from .feelsight_writer import scene_segmentation_image
 
 
@@ -15,7 +15,7 @@ class NeuralFeelsCapture:
     images and verify the frame match before saving; no reprojection is required.
     """
 
-    def __init__(self, env, tactile_size, depth_scale, mask_eps, neuralfeels_urdf=DEFAULT_URDF):
+    def __init__(self, env, tactile_size, depth_scale, mask_eps):
 
         self.env = env
         self.size = (tactile_size[1], tactile_size[0])  # retain the saved portrait dimensions
@@ -23,7 +23,7 @@ class NeuralFeelsCapture:
         self.mask_eps = mask_eps
         self.joint_names = [f"joint_{i}.0" for i in range(16)]
         self.joint_ids = [env.hand.joint_names.index(f"joint_{i}_0") for i in EXPORT_JOINT_NUMBERS]
-        self.legacy_hand = LegacyAllegro(neuralfeels_urdf)
+        self.legacy_hand = LegacyAllegro()
         intrinsics = [self._intrinsics(env.tactile_sensors[f]._camera_sensor, self.size) for f in FINGER_NAMES]
         if any(k != intrinsics[0] for k in intrinsics[1:]):
             raise ValueError("NeuralFeels requires identical tactile intrinsics for all fingers")

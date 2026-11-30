@@ -1,7 +1,7 @@
 #!/bin/bash
 CACHE=$1
 python train.py task=LeftAllegroHandDigitContactHora headless=False pipeline=gpu \
-task.env.numEnvs=64 test=True \
+task.env.numEnvs=2 test=True \
 train.algo=PPO \
 task.env.randomization.randomizeMass=False \
 task.env.randomization.randomizeCOM=False \

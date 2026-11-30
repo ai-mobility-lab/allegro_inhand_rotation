@@ -1,13 +1,13 @@
-"""DIGIT rotation with privileged contact forces and camera-free pad coverage."""
+"""DIGIT rotation with privileged normal and tangential contact forces."""
 
 import math
-from pathlib import Path
 import torch
 
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 
-from .allegro_hand_hora_env import AllegroHandHoraEnv, REPO_ROOT
-from .contact_coverage import ContactCoverage, sample_pad_surface
+from .allegro_hand_hora_env import AllegroHandHoraEnv, quat_to_axis_angle
+from .grasp_quality import grasp_quality, shape_grasp_quality
+from isaaclab.utils.math import quat_apply_inverse, quat_conjugate, quat_mul
 
 
 class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
@@ -18,32 +18,35 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             name.endswith("_elastomer") for name in self.fingertip_link_names
         ):
             raise ValueError("Contact Hora requires four fingertip elastomer links")
-        if env_cfg["hora"]["privInfoDim"] != 25:
-            raise ValueError("Contact Hora requires 9 object + 12 force + 4 coverage privileged observations")
-        self.contact_force_threshold = float(env_cfg["contact"]["forceThreshold"])
+        # if env_cfg["hora"]["privInfoDim"] != 25:
+        #     raise ValueError("Contact Hora requires 9 object + 12 normal force + 4 friction magnitude privileged observations")
+        self.contact_force_max = float(env_cfg["contact"]["forceMax"])
         self.contact_reward_scale = float(env_cfg["reward"]["fingertipContactRewardScale"])
-        if self.contact_force_threshold < 0 or self.contact_reward_scale < 0:
-            raise ValueError("Contact threshold and reward scale must be non-negative")
-        coverage_cfg = env_cfg["contact"]["coverage"]
-        self.coverage_tolerance = float(coverage_cfg["distanceTolerance"])
-        self.coverage_max_depth = float(coverage_cfg["maxPenetrationDepth"])
-        self.coverage_reward_scale = float(env_cfg["reward"]["fingertipAreaRewardScale"])
-        self.coverage_penalty_scale = float(env_cfg["reward"]["fingertipPenetrationPenaltyScale"])
-        resolution = int(coverage_cfg["gridResolution"])
-        margin = float(coverage_cfg["surfaceMargin"])
-        values = (self.coverage_tolerance, self.coverage_max_depth, self.coverage_reward_scale,
-                  self.coverage_penalty_scale, margin)
-        if not all(math.isfinite(v) and v >= 0 for v in values) or self.coverage_max_depth == 0 or resolution < 2:
-            raise ValueError("Coverage settings must be finite/non-negative, with positive max depth and grid >= 2")
+        self.friction_force_max = float(env_cfg["contact"]["frictionForceMax"])
+        self.friction_reward_scale = float(env_cfg["reward"]["fingertipFrictionRewardScale"])
+        self.grasp_quality_reward_scale = float(env_cfg["reward"].get("graspQualityRewardScale", 0.0))
+        gq_cfg = env_cfg.get("graspQuality", {})
+        self.grasp_quality_epsilon = float(gq_cfg.get("epsilon", 1e-4))
+        self.grasp_quality_reward_max = float(gq_cfg.get("rewardMax", 0.5))
+        self.grasp_quality_target_magnitude = float(gq_cfg.get("targetMagnitude", 0.1))
+        self.grasp_quality_ema_decay = float(gq_cfg.get("emaDecay", 0.97))
+        gq_values = (self.grasp_quality_reward_scale, self.grasp_quality_epsilon,
+                     self.grasp_quality_reward_max, self.grasp_quality_target_magnitude)
+        if not all(math.isfinite(v) and v >= 0 for v in gq_values):
+            raise ValueError("Grasp-quality settings must be finite/non-negative")
+        if self.grasp_quality_reward_max == 0 or self.grasp_quality_target_magnitude == 0:
+            raise ValueError("Grasp-quality rewardMax and targetMagnitude must be positive")
+        if not 0 <= self.grasp_quality_ema_decay < 1:
+            raise ValueError("Grasp-quality emaDecay must be in [0, 1)")
+        self.finger_weights = torch.tensor([[0.25, 0.25, 0.25, 0.25]], dtype=torch.float32)
+        values = (self.contact_force_max, self.contact_reward_scale,
+                  self.friction_reward_scale)
+        if not all(math.isfinite(v) and v >= 0 for v in values):
+            raise ValueError("Contact settings must be finite/non-negative")
+        if self.contact_force_max == 0:
+            raise ValueError("Contact forceMax must be positive")
         super().__init__(cfg, render_mode, **kwargs)
-        self._coverage_body_ids, _ = self.hand.find_bodies(self.fingertip_link_names, preserve_order=True)
-        points, weights = sample_pad_surface(
-            Path(REPO_ROOT) / env_cfg["asset"]["handAsset"], self.fingertip_link_names, resolution, margin,
-        )
-        self._coverage = ContactCoverage(
-            points, weights, self.object_shape_specs, self._object_shape_names, self._object_scales, self.device,
-            mesh_grid_resolution=int(coverage_cfg["meshSdfResolution"]),
-        )
+        self.grasp_quality_magnitude_ema = torch.zeros((), device=self.device)
 
     def _setup_scene(self):
         super()._setup_scene()
@@ -54,6 +57,9 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
                 prim_path=f"/World/envs/env_.*/Robot/{link_name}",
                 filter_prim_paths_expr=["/World/envs/env_.*/Object"],
                 update_period=0.0,
+                track_friction_forces=True,
+                track_contact_points=self.grasp_quality_reward_scale > 0,
+                max_contact_data_count_per_prim=16,
             ))
             self.scene.sensors[f"fingertip_contact_{i}"] = sensor
             self.fingertip_contact_sensors.append(sensor)
@@ -73,30 +79,73 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         obs = super()._get_observations()
         # Keep policy observations and proprioceptive history unchanged. Stage 2
         # uses these contact features only for its privileged teacher's adaptation target.
-        self.priv_info_buf[:, 9:21] = self._fingertip_object_forces().flatten(start_dim=1)
-        self.priv_info_buf[:, 21:25] = self._fingertip_object_coverage()[0]
+        # Saved policies use object-only (9), normal-force (21), or normal plus
+        # friction (25) features. Populate only the configured observation fields.
+        if self.priv_info_buf.shape[1] >= 21:
+            self.priv_info_buf[:, 9:21] = self._fingertip_object_forces().flatten(start_dim=1)
+        if self.priv_info_buf.shape[1] >= 25:
+            self.priv_info_buf[:, 21:25] = self._fingertip_object_friction_forces().norm(dim=-1)
         return obs
 
-    def _fingertip_object_coverage(self):
-        return self._coverage.compute(
-            self.hand.data.body_link_pose_w[:, self._coverage_body_ids],
-            self.object.data.root_link_pose_w,
-            self.coverage_tolerance, self.coverage_max_depth,
-        )
+    def _fingertip_object_friction_forces(self):
+        """(env, fingertip, xyz) object-filtered tangential force vectors in N."""
+        # Some IsaacLab versions report NaN for pairs without contact.
+        return torch.stack([
+            sensor.data.friction_forces_w[:, 0].nan_to_num(nan=0.0).sum(dim=1)
+            for sensor in self.fingertip_contact_sensors
+        ], dim=1)
 
     def _get_rewards(self):
         reward = super()._get_rewards()
-        forces = self._fingertip_object_forces()
-        contact_count = (forces.norm(dim=-1) > self.contact_force_threshold).sum(dim=-1).float()
-        contact_reward = self.contact_reward_scale * contact_count
-        self.extras["fingertip_contact_count"] = contact_count.mean()
+
+        # compute rotation direction
+        angdiff = quat_to_axis_angle(quat_mul(self.object_rot, quat_conjugate(self.object_rot_prev)))
+        object_angvel = angdiff / (self.control_freq_inv * self.physics_dt)
+        vec_dot = (object_angvel * self.rot_axis_buf).sum(-1)
+        rot_mask = torch.clip(vec_dot, max=self.angvel_clip_max, min=self.angvel_clip_min)
+
+        contact_forces = self._fingertip_object_forces()
+        # Each pad contributes continuously from zero to one, saturating at forceMax.
+        contact_score = contact_forces.norm(dim=-1).clamp(0.0, self.contact_force_max) * self.finger_weights.to(contact_forces.device)
+        contact_reward = self.contact_reward_scale * rot_mask * contact_score.sum(dim=-1)
+        self.extras["fingertip_contact_score"] = contact_score.mean()
         self.extras["fingertip_contact_reward"] = contact_reward.mean()
-        coverage, excess = self._fingertip_object_coverage()
-        area_reward = self.coverage_reward_scale * coverage.sum(-1)
-        penetration_penalty = self.coverage_penalty_scale * excess.sum(-1)
-        self.extras["fingertip_coverage"] = coverage.mean()
+        friction_forces = self._fingertip_object_friction_forces()
+        friction_score = friction_forces.norm(dim=-1).clamp(0.0, self.friction_force_max) * self.finger_weights.to(friction_forces.device)
+        friction_reward = self.friction_reward_scale * rot_mask * friction_score.sum(dim=-1)
+        self.extras["fingertip_friction_force"] = friction_score.mean()
         for i, name in enumerate(("index", "middle", "ring", "thumb")):
-            self.extras[f"fingertip_coverage_{name}"] = coverage[:, i].mean()
-        self.extras["fingertip_area_reward"] = area_reward.mean()
-        self.extras["fingertip_penetration_penalty"] = penetration_penalty.mean()
-        return reward + contact_reward + area_reward - penetration_penalty
+            self.extras[f"fingertip_friction_force_{name}"] = friction_score[:, i].mean()
+        self.extras["fingertip_friction_reward"] = friction_reward.mean()
+
+        reward = reward + contact_reward + friction_reward
+        if self.grasp_quality_reward_scale > 0:
+            reward = reward + self._grasp_quality_reward()
+        return reward
+
+    def _grasp_quality_reward(self):
+        # One averaged contact point per pad/object pair; no-contact pairs are
+        # NaN. The filter has exactly one rigid object, excluding hand/ground.
+        positions_w = torch.stack([
+            sensor.data.contact_pos_w[:, 0, 0]
+            for sensor in self.fingertip_contact_sensors
+        ], dim=1)
+        active = torch.isfinite(positions_w).all(dim=-1)
+        relative_w = torch.where(
+            active.unsqueeze(-1), positions_w - self.object.data.root_com_pos_w[:, None], 0.0
+        )
+        hand_quat = self.hand.data.root_quat_w[:, None].expand(-1, 4, -1)
+        relative_h = quat_apply_inverse(hand_quat, relative_w)
+        quality = grasp_quality(relative_h, active)
+        shaped, self.grasp_quality_magnitude_ema, scale = shape_grasp_quality(
+            quality, self.grasp_quality_magnitude_ema,
+            self.grasp_quality_epsilon, self.grasp_quality_reward_max,
+            self.grasp_quality_target_magnitude, self.grasp_quality_ema_decay,
+        )
+        reward = self.grasp_quality_reward_scale * shaped
+        self.extras["grasp_quality"] = quality.mean()
+        self.extras["grasp_quality_reward"] = reward.mean()
+        self.extras["grasp_quality_scale"] = scale
+        self.extras["grasp_quality_magnitude_ema"] = self.grasp_quality_magnitude_ema
+        self.extras["grasp_quality_contact_count"] = active.float().sum(dim=-1).mean()
+        return reward

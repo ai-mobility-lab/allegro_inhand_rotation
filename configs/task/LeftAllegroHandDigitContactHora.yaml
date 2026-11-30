@@ -5,18 +5,23 @@ defaults:
 name: LeftAllegroHandDigitContactHora
 env:
   hora:
-    # 9 object values + 12 world-frame normal forces + 4 coverage fractions.
-    privInfoDim: 25
+    # 9 object values + 12 world-frame normal forces + 4 friction magnitudes (N).
+    # privInfoDim: 9
+    privInfoDim: 21
+    # privInfoDim: 25
   contact:
-    forceThreshold: 0.5  # N; force magnitude must exceed this to count a pad
-    coverage:
-      gridResolution: 16  # 16 x 16 rays on each pad's +X-facing active surface
-      meshSdfResolution: 128  # samples per axis; one cached SDF per mesh object
-      surfaceMargin: 0.001  # m; exclude the outer edge of the pad
-      distanceTolerance: 0.0002  # m; near-contact band, independent of force
-      maxPenetrationDepth: 0.003  # m; start penalizing deeper overlap
+    forceMax: 1.0  # N; per-pad continuous contact score saturates at here
+    frictionForceMax: 1.0  # N; per-pad continuous friction score saturates at here
+  graspQuality:
+    # arXiv:2607.12105, Appendix C.3; positions use meters without normalization.
+    epsilon: 0.0001
+    rewardMax: 0.5
+    targetMagnitude: 0.1
+    emaDecay: 0.97
   reward:
-    # Added per contacting elastomer, giving a bonus from 0 to 0.4 per step.
-    fingertipContactRewardScale: 0.01
-    fingertipAreaRewardScale: 0.1  # times sum of four fractions; bonus in [0, 0.4]
-    fingertipPenetrationPenaltyScale: 0.01  # subtract normalized excess penetration
+    angvelClipMin: -0.5
+    angvelClipMax: 0.5
+    # Multiplies sum(clamp(normal_force_magnitude / forceMax, 0, forceMax)); disabled by default.
+    fingertipContactRewardScale: 0.00
+    fingertipFrictionRewardScale: 0.0  # times sum of per-pad friction magnitudes in N
+    graspQualityRewardScale: 1.0  # opt in with 1.0 for the grasp-quality experiment
