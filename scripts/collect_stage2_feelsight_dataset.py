@@ -90,8 +90,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tactile_width", type=int, default=320, help="pre-portrait width: saved tactile height (native render is 640x480)")
     parser.add_argument("--tactile_height", type=int, default=240)
     parser.add_argument("--digit_calib_dir", default=str(DEFAULT_DIGIT_CALIB_DIR), help="dir with bg.jpg + polycalib.npz + real_bg.npy (Taxim calibration)")
-    parser.add_argument("--neuralfeels_urdf", default=str(REPO_ROOT.parent / "neuralfeels/data/assets/allegro/allegro_digit_left_ball.urdf"),
-                        help="Read-only reference URDF used by the target NeuralFeels loader")
     parser.add_argument("--digit_depth_scale", type=float, default=33333.34, help="maximum 8-bit depth units per meter; reduced per episode if needed to avoid clipping")
     parser.add_argument("--tactile_mask_eps", type=float, default=3e-4, help="gel deformation (m) above which a tactile pixel counts as 'contact' in the mask frame")
     parser.add_argument("--gt_sdf_voxel_size", type=float, default=5e-4, help="voxel pitch (m) for the ground-truth object gt_sdf_voxel=<...>.npz, matches neuralfeels' default gt_voxel_size")
@@ -174,6 +172,8 @@ def main():
             "task.env.randomization.randomizeCOM=False",
             "task.env.randomization.randomizeFriction=False",
             "task.env.randomization.randomizePDGains=False",
+            "task.env.randomization.randomizeScale=False",
+            "task.env.baseObjScale=0.8",
             f"checkpoint={checkpoint_path}",
         ]
         if args_cli.object_name is not None:
@@ -249,7 +249,7 @@ def main():
     # pose, rather than re-capturing it (contaminated by that episode's grasp contact) on
     # every reset. See `capture_initial_tactile_render`'s docstring.
     raw_env.capture_initial_tactile_render()
-    capture = NeuralFeelsCapture(raw_env, tactile_size, args_cli.digit_depth_scale, args_cli.tactile_mask_eps, args_cli.neuralfeels_urdf)
+    capture = NeuralFeelsCapture(raw_env, tactile_size, args_cli.digit_depth_scale, args_cli.tactile_mask_eps)
 
     for ep in range(args_cli.num_episodes):
         writer = EpisodeWriter(output_root, ep, camera_names=args_cli.camera_views, joint_names=capture.joint_names)

@@ -40,6 +40,7 @@ unscale = scale_transform
 tensor_clamp = saturate
 
 from . import sim_cfg as hora_sim_cfg
+from .grasp_cache import load_grasp_cache_arrays, rollout_cache_scales
 
 # repo root, e.g. ".../allegro_inhand_rotation/" -- this file lives at
 # hora/tasks/isaaclab/, three levels below the repo root.
@@ -475,6 +476,15 @@ class AllegroHandHoraEnv(DirectRLEnv):
         self.force_decay = env_cfg.get("forceDecay", 0.99)
         self.force_decay_interval = env_cfg.get("forceDecayInterval", 0.08)
 
+        # Validate and load before constructing the simulation. Grasp generation
+        # creates its own states; fixed-scale policy rollouts use one exact cache.
+        self.grasp_cache_scales = [] if self.save_init_pose else rollout_cache_scales(
+            self.randomize_scale, self.scale_list_init, self.randomize_scale_list, self.base_obj_scale
+        )
+        cached_grasps = load_grasp_cache_arrays(
+            self.grasp_cache_dir, self.grasp_cache_name, self.grasp_cache_scales
+        )
+
         super().__init__(cfg, render_mode, **kwargs)
 
         # ---- everything below needs `self.device`/`self.hand`/`self.object`, which only
@@ -519,15 +529,10 @@ class AllegroHandHoraEnv(DirectRLEnv):
         self.rot_axis_buf = torch.zeros((self.num_envs, 3), device=self.device, dtype=torch.float)
         self.init_pose_buf = torch.zeros((self.num_envs, self.num_dofs), device=self.device, dtype=torch.float)
 
-        if self.randomize_scale and self.scale_list_init:
-            self.saved_grasping_states = {}
-            for s in self.randomize_scale_list:
-                cache_path = os.path.join(
-                    self.grasp_cache_dir, f"{self.grasp_cache_name}_grasp_50k_s{str(s).replace('.', '')}.npy"
-                )
-                self.saved_grasping_states[str(s)] = torch.from_numpy(np.load(cache_path)).float().to(self.device)
-        else:
-            assert self.save_init_pose
+        self.saved_grasping_states = {
+            scale: torch.from_numpy(poses).float().to(self.device)
+            for scale, poses in cached_grasps.items()
+        }
 
         self._compute_intermediate_values()
         self.object_rot_prev = self.object_rot.clone()
@@ -851,11 +856,11 @@ class AllegroHandHoraEnv(DirectRLEnv):
             )
         self.rb_forces[env_ids] = 0.0
 
-        num_scales = len(self.randomize_scale_list)
+        num_scales = len(self.grasp_cache_scales)
         dof_pos = self.hand.data.joint_pos[env_ids].clone()
         object_pose = torch.cat([self.object.data.root_pos_w[env_ids] - self.scene.env_origins[env_ids], self.object.data.root_quat_w[env_ids]], dim=-1)
         for n_s in range(num_scales):
-            scale_key = str(self.randomize_scale_list[n_s])
+            scale_key = str(self.grasp_cache_scales[n_s])
             bucket_mask = (env_ids % num_scales) == n_s
             if not bucket_mask.any():
                 continue

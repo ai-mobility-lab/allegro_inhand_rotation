@@ -36,6 +36,8 @@
 # --------------------------------------------------------
 
 import argparse
+import json
+import shutil
 import sys
 from pathlib import Path
 import gc
@@ -69,7 +71,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="defaults to outputs/<task>/baseline/stage1_nn/best.pth; stage-1 (PPO) checkpoint, e.g. outputs/<task>/<run>/stage1_nn/best.pth",
     )
-    parser.add_argument("--num_episodes", type=int, default=5)
+    parser.add_argument("--num_episodes", type=int, default=5, help="number of complete (non-terminated) episodes to save")
+    parser.add_argument(
+        "--max_attempts", type=int, default=None,
+        help="max rollouts to try, including discarded early-terminated ones (default: 10 * --num_episodes)",
+    )
     parser.add_argument("--episode_steps", type=int, default=300, help="control steps per episode (HORA default episodeLength=400)")
     parser.add_argument("--output_dir", default=str(REPO_ROOT / "data/feelsight_sim"))
     parser.add_argument("--object_name", default=None, help="label for object.name / the output subfolder; defaults to task.env.object.type")
@@ -98,8 +104,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tactile_width", type=int, default=320, help="pre-portrait width: saved tactile height (native render is 640x480)")
     parser.add_argument("--tactile_height", type=int, default=240)
     parser.add_argument("--digit_calib_dir", default=str(DEFAULT_DIGIT_CALIB_DIR), help="dir with bg.jpg + polycalib.npz + real_bg.npy (Taxim calibration)")
-    parser.add_argument("--neuralfeels_urdf", default=str(REPO_ROOT.parent / "neuralfeels/data/assets/allegro/allegro_digit_left_ball.urdf"),
-                        help="Read-only reference URDF used by the target NeuralFeels loader")
     parser.add_argument("--digit_depth_scale", type=float, default=33333.34, help="maximum 8-bit depth units per meter; reduced per episode if needed to avoid clipping")
     parser.add_argument("--tactile_mask_eps", type=float, default=3e-4, help="gel deformation (m) above which a tactile pixel counts as 'contact' in the mask frame")
     parser.add_argument("--gt_sdf_voxel_size", type=float, default=5e-4, help="voxel pitch (m) for the ground-truth object gt_sdf_voxel=<...>.npz, matches neuralfeels' default gt_voxel_size")
@@ -154,6 +158,7 @@ def main():
     from hora.utils.reformat import omegaconf_to_dict
 
     from dataset_collection.feelsight_writer import EpisodeWriter
+    from dataset_collection.contact_area import CONTACT_AREA_FILENAME, compute_contact_area
     from dataset_collection.neuralfeels_export import NeuralFeelsCapture
     from dataset_collection.gt_sdf import trimesh_from_shape_cfg, write_gt_sdf
     from dataset_collection.sensors import (
@@ -184,11 +189,18 @@ def main():
             "train.ppo.priv_info=True",
             "wandb.enabled=False",
             "task.env.numEnvs=1",
+            # +2: `_get_dones` times out once `episode_length_buf >= max_episode_length - 1`,
+            # and `DirectRLEnv.step` increments the buffer before that check, so step k
+            # (0-based) times out at k == episodeLength - 2. The timed-out step is also
+            # already auto-reset, so it can't be recorded either.
+            f"task.env.episodeLength={args_cli.episode_steps + 2}",
             "task.env.object.sampleProb=[1.0]",
             "task.env.randomization.randomizeMass=False",
             "task.env.randomization.randomizeCOM=False",
             "task.env.randomization.randomizeFriction=False",
             "task.env.randomization.randomizePDGains=False",
+            "task.env.randomization.randomizeScale=False",
+            "task.env.baseObjScale=0.8",
             f"checkpoint={checkpoint_path}",
         ]
         if args_cli.object_name is not None:
@@ -264,7 +276,7 @@ def main():
     # pose, rather than re-capturing it (contaminated by that episode's grasp contact) on
     # every reset. See `capture_initial_tactile_render`'s docstring.
     raw_env.capture_initial_tactile_render()
-    capture = NeuralFeelsCapture(raw_env, tactile_size, args_cli.digit_depth_scale, args_cli.tactile_mask_eps, args_cli.neuralfeels_urdf)
+    capture = NeuralFeelsCapture(raw_env, tactile_size, args_cli.digit_depth_scale, args_cli.tactile_mask_eps)
 
     if args_cli.debug_baseline_dir:
         debug_dir = Path(args_cli.debug_baseline_dir)
@@ -300,7 +312,17 @@ def main():
 
         print(f"[debug] saved baseline hand pose + per-finger RGB/depth to {debug_dir}")
 
-    for ep in range(args_cli.num_episodes):
+    # Only complete rollouts (all `--episode_steps` frames, no early termination) are kept;
+    # truncated ones are deleted and re-attempted under the same index, so the saved
+    # sequence folders are numbered consecutively and all have the same number of frames.
+    max_attempts = args_cli.max_attempts or 10 * args_cli.num_episodes
+    ep = 0
+    attempt = 0
+    while ep < args_cli.num_episodes:
+        if attempt >= max_attempts:
+            print(f"[collect] giving up after {attempt} attempts: only {ep}/{args_cli.num_episodes} complete episodes saved")
+            break
+        attempt += 1
         writer = EpisodeWriter(output_root, ep, camera_names=args_cli.camera_views, joint_names=capture.joint_names)
         obs_dict = env.reset()
 
@@ -322,16 +344,26 @@ def main():
 
             writer.add_step(t=step * control_dt, **capture.capture())
 
-        if not writer.frame_idx:
-            print(f"[collect] episode {ep}: no valid pre-reset frames; skipping")
+        if writer.frame_idx < args_cli.episode_steps:
+            print(
+                f"[collect] episode {ep} (attempt {attempt}): only {writer.frame_idx}/{args_cli.episode_steps} "
+                f"frames before termination; discarding and retrying"
+            )
+            shutil.rmtree(writer.dir)
             continue
         writer.finalize(object_name=object_name, object_mesh=object_mesh,
                         digit_info=capture.digit_info, realsense_intrinsics=capture.scene_intrinsics)
         gt_sdf_path = write_gt_sdf(writer.dir, gt_mesh, voxel_size=args_cli.gt_sdf_voxel_size)
+        contact_area = compute_contact_area(writer.dir, FINGER_NAMES, writer.frame_idx)
+        with open(writer.dir / CONTACT_AREA_FILENAME, "w") as f:
+            json.dump(contact_area, f, indent=2)
+        finger_str = ", ".join(f"{k}={v:.4f}" for k, v in contact_area["mean_contact_area"].items())
+        print(f"[collect] episode {ep}: mean contact area {finger_str}, all={contact_area['mean_contact_area_all_fingers']:.4f}")
         if args_cli.save_video:
             video_path = writer.save_video(fps=1.0 / control_dt, camera_name=args_cli.video_camera_view)
             print(f"[collect] episode {ep}: saved video to {video_path}")
         print(f"[collect] episode {ep}: wrote {writer.frame_idx} frames to {writer.dir} (+ {gt_sdf_path.name})")
+        ep += 1
 
     raw_env.close()
     gc.collect()

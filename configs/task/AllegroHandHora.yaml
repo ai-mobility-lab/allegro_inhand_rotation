@@ -10,7 +10,7 @@ env:
   numActions: 16
   envSpacing: 0.25
 
-  episodeLength: 400
+  episodeLength: 600
   enableDebugVis: True
   enableDebugPlots: False
   enableActionRecording: False

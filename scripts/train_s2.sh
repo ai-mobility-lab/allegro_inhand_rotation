@@ -11,12 +11,12 @@ EXTRA_ARGS_SLUG=${EXTRA_ARGS// /_}
 echo extra "${EXTRA_ARGS}"
 
 CUDA_VISIBLE_DEVICES=${GPUS} \
-python train.py task=LeftAllegroHandDigitHora headless=True seed=${SEED} \
+python train.py task=LeftAllegroHandDigitContactHora headless=True seed=${SEED} \
 task.env.numEnvs=8192 \
 task.env.forceScale=2 task.env.randomForceProbScalar=0.25 \
 train.algo=ProprioAdapt \
 train.ppo.priv_info=True train.ppo.proprio_adapt=True \
-train.ppo.output_name=LeftAllegroHandDigitHora/"${CACHE}" \
-checkpoint=outputs/LeftAllegroHandDigitHora/"${CACHE}"/stage1_nn/best.pth \
+train.ppo.output_name=LeftAllegroHandDigitContactHora/"${CACHE}" \
+checkpoint=outputs/LeftAllegroHandDigitContactHora/"${CACHE}"/stage1_nn/best.pth \
 ${EXTRA_ARGS}
 

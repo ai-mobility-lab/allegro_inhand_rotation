@@ -35,7 +35,7 @@ ppo:
   # snapshot setting
   save_best_after: 0
   save_frequency: 500  # Stage 1: every N epochs, Stage 2: every N iterations
-  max_agent_steps: 1500000000
+  max_agent_steps: 2500000000
   # hora setting
   priv_info: False
   priv_info_dim: 9

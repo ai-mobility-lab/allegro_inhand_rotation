@@ -1,13 +1,34 @@
 """Export geometry for the unmodified NeuralFeels Allegro and image loaders."""
-from pathlib import Path
-import xml.etree.ElementTree as ET
-
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .conventions import FINGER_NAMES, NEURALFEELS_TIP_TO_CAMERA
 
-DEFAULT_URDF = Path(__file__).resolve().parents[3] / 'neuralfeels/data/assets/allegro/allegro_digit_left_ball.urdf'
+# Kinematic chain of NeuralFeels' data/assets/allegro/allegro_digit_left_ball.urdf, copied
+# verbatim (including its rounded tip yaws) so FK matches the stock loader without that repo.
+# (parent, child, origin xyz, origin rpy, revolute axis or None if fixed, joint number)
+ALLEGRO_JOINTS = [
+    ('base_link', 'link_8.0', (0, .0435, -.001542), (-.08726646255, 0, 0), (0, 0, 1), 8),
+    ('link_8.0', 'link_9.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 9),
+    ('link_9.0', 'link_10.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 10),
+    ('link_10.0', 'link_11.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 11),
+    ('link_11.0', 'link_11.0_tip', (0, 0, .0147), (0, 0, -1.57), None, None),
+    ('base_link', 'link_4.0', (0, 0, .0007), (0, 0, 0), (0, 0, 1), 4),
+    ('link_4.0', 'link_5.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 5),
+    ('link_5.0', 'link_6.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 6),
+    ('link_6.0', 'link_7.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 7),
+    ('link_7.0', 'link_7.0_tip', (0, 0, .0147), (0, 0, 0), None, None),
+    ('base_link', 'link_0.0', (0, -.0435, -.001542), (.08726646255, 0, 0), (0, 0, 1), 0),
+    ('link_0.0', 'link_1.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 1),
+    ('link_1.0', 'link_2.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 2),
+    ('link_2.0', 'link_3.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 3),
+    ('link_3.0', 'link_3.0_tip', (0, 0, .0147), (0, 0, 1.57), None, None),
+    ('base_link', 'link_12.0', (-.0182, -.019333, -.045987), (0, -1.65806278845, 1.5707963259), (1, 0, 0), 12),
+    ('link_12.0', 'link_13.0', (-.027, -.005, .0399), (0, 0, 0), (0, 0, -1), 13),
+    ('link_13.0', 'link_14.0', (0, 0, .0177), (0, 0, 0), (0, 1, 0), 14),
+    ('link_14.0', 'link_15.0', (0, 0, .0514), (0, 0, 0), (0, 1, 0), 15),
+    ('link_15.0', 'link_15.0_tip', (0, 0, .0303), (0, 0, 1.047), None, None),
+]
 # NeuralFeels labels the two outer fingers opposite to the simulator URDF.
 SOURCE_FINGERS = {'index': 'ring', 'middle': 'middle', 'ring': 'index', 'thumb': 'thumb'}
 EXPORT_JOINT_NUMBERS = [8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15]
@@ -20,21 +41,13 @@ class LegacyAllegro:
     In the stock loader, the index/ring swap followed by torchkin's traversal map
     assigns saved q[i] to joint_i.0. Do not repeat either permutation here.
     """
-    def __init__(self, urdf=DEFAULT_URDF):
+    def __init__(self):
         self.joints = []
-        for j in ET.parse(urdf).getroot().findall('joint'):
-            origin = j.find('origin')
+        for parent, child, xyz, rpy, axis, number in ALLEGRO_JOINTS:
             transform = np.eye(4)
-            if origin is not None:
-                transform[:3, :3] = Rotation.from_euler('xyz', np.fromstring(origin.get('rpy', '0 0 0'), sep=' ')).as_matrix()
-                transform[:3, 3] = np.fromstring(origin.get('xyz', '0 0 0'), sep=' ')
-            axis, number = None, None
-            if j.get('type') != 'fixed':
-                if j.get('type') != 'revolute':
-                    raise ValueError('Expected the NeuralFeels revolute Allegro URDF')
-                number = int(float(j.get('name').removeprefix('joint_')))
-                axis = np.fromstring(j.find('axis').get('xyz'), sep=' ')
-            self.joints.append((j.find('parent').get('link'), j.find('child').get('link'), transform, axis, number))
+            transform[:3, :3] = Rotation.from_euler('xyz', rpy).as_matrix()
+            transform[:3, 3] = xyz
+            self.joints.append((parent, child, transform, None if axis is None else np.array(axis, float), number))
 
     def poses(self, q, base):
         transforms = {'base_link': base}
