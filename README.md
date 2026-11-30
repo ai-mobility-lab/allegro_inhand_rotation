@@ -2,6 +2,7 @@
 
 [한국어](README.md) | [English](README.es.md)
 
+:rocket: 엄지 손가락 tactile sensor 방향 변경 (2026-11-30)  
 :rocket: initial grasp 생성을 위한 canonical pose 수정 (2026-11-30)  
 :rocket: grasp qaultiy 기반 보상 항 추가 (2026-11-20)  
 :rocket: 마찰력 기반 보상 항 실험 정리 (2026-10-21)  

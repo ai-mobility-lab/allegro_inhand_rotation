@@ -27,7 +27,7 @@ for SCALE in "${SCALES[@]}"; do
 
     CUDA_VISIBLE_DEVICES=${GPUS} \
     python gen_grasp.py task=LeftAllegroHandDigitGrasp headless=True \
-    task.env.numEnvs=10000 test=True \
+    task.env.numEnvs=4096 test=True \
     task.env.controller.controlFrequencyInv=8 task.env.episodeLength=50 \
     task.env.controller.torque_control=False task.env.genGrasps=True task.env.baseObjScale="${SCALE}" \
     task.env.randomization.randomizeMass=True task.env.randomization.randomizeMassLower=0.05 task.env.randomization.randomizeMassUpper=0.051 \
