@@ -7,6 +7,7 @@ import ast
 import os
 import pickle
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,7 +53,7 @@ def test_finger_and_joint_mapping_agree():
 
 
 def test_fk_handles_thumb_geometry_and_returns_camera_frames():
-    hand = NeuralFeelsAllegro()
+    hand = NeuralFeelsAllegro(REPO / 'assets/allegro/allegro_digit_left_elastomer.urdf')
     tips, cams = hand.poses(np.zeros(16), np.eye(4))
     assert tips.shape == cams.shape == (4, 4, 4)
     base = np.eye(4)
@@ -61,6 +62,54 @@ def test_fk_handles_thumb_geometry_and_returns_camera_frames():
     np.testing.assert_allclose(translated, base @ cams)
     # Thumb calibration is not the same translation-only change as the other fingers.
     assert not np.allclose(cams[0, :3, :3], cams[3, :3, :3])
+
+
+def test_fk_preserves_active_thumb_geometry_without_compensation(tmp_path):
+    from scipy.spatial.transform import Rotation
+    from dataset_collection.conventions import NEURALFEELS_TIP_TO_CAMERA
+
+    path = REPO / 'assets/allegro/allegro_digit_left_elastomer.urdf'
+    tree = ET.parse(path)
+    origin = tree.find("joint[@name='joint_15_0_tip']/origin")
+    assert origin.get('rpy') == '0 0 0'
+    origin.set('rpy', '0 0 1.047')
+    original_path = tmp_path / 'original.urdf'
+    tree.write(original_path)
+    active = NeuralFeelsAllegro(path)
+    original = NeuralFeelsAllegro(original_path)
+    yaw = np.eye(4)
+    yaw[:3, :3] = Rotation.from_euler('z', 1.047).as_matrix()
+    rng = np.random.default_rng(42)
+    for _ in range(10):
+        q = rng.uniform(-.5, 1.5, 16)
+        base = np.eye(4)
+        base[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+        base[:3, 3] = rng.normal(size=3)
+        tips, cams = active.poses(q, base)
+        old_tips, old_cams = original.poses(q, base)
+        np.testing.assert_allclose(tips[:3], old_tips[:3])
+        np.testing.assert_allclose(old_tips[3], tips[3] @ yaw, atol=1e-12)
+        np.testing.assert_allclose(cams, tips @ NEURALFEELS_TIP_TO_CAMERA)
+        assert not np.allclose(cams[3], old_cams[3], atol=2e-5, rtol=0)
+
+
+def test_fk_uses_exported_joint_blocks(tmp_path):
+    # A simple independent geometry makes both joint order and tip order observable.
+    root = ET.Element('robot', name='mapping_fixture')
+    for number in (3, 7, 11, 15):
+        joint = ET.SubElement(root, 'joint', name=f'joint_{number}_0', type='revolute')
+        ET.SubElement(joint, 'parent', link='base_link')
+        ET.SubElement(joint, 'child', link=f'link_{number}_0_tip')
+        ET.SubElement(joint, 'origin', xyz=f'{number} 0 0')
+        ET.SubElement(joint, 'axis', xyz='0 0 1')
+    path = tmp_path / 'mapping.urdf'
+    ET.ElementTree(root).write(path)
+    q = np.linspace(-.8, .7, 16)
+    tips, _ = NeuralFeelsAllegro(path).poses(q, np.eye(4))
+    for i, number in enumerate((11, 7, 3, 15)):
+        angle = q[4*i + 3]
+        np.testing.assert_allclose(tips[i, :3, 3], [number, 0, 0])
+        np.testing.assert_allclose(tips[i, :3, 0], [np.cos(angle), np.sin(angle), 0])
 
 
 def test_resize_pixel_centers():

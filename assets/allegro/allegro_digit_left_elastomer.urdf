@@ -611,7 +611,7 @@ and one fixed link will be added for the tip. -->
   <joint name="joint_15_0_tip" type="fixed">
     <parent link="link_15_0"/>
     <child link="link_15_0_tip"/>
-    <origin rpy="0 0 1.047" xyz="0 0 0.0303"/>
+    <origin rpy="0 0 0" xyz="0 0 0.0303"/>
     <!--0.0267000000000005-->
   </joint>
   <link name="link_15_0_tip_elastomer">

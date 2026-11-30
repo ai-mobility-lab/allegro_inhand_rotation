@@ -1,61 +1,65 @@
-"""Kinematics, joint mapping and depth encoding for stock NeuralFeels loaders."""
+"""Simulation URDF kinematics with NeuralFeels joint, finger and depth conventions."""
+import xml.etree.ElementTree as ET
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from .conventions import NEURALFEELS_TIP_TO_CAMERA
 
-# Kinematic chain of NeuralFeels' data/assets/allegro/allegro_digit_left_ball.urdf, copied
-# verbatim (including its rounded tip yaws) so FK matches the stock loader without that repo.
-# (parent, child, origin xyz, origin rpy, revolute axis or None if fixed, joint number)
-ALLEGRO_JOINTS = [
-    ('base_link', 'link_8.0', (0, .0435, -.001542), (-.08726646255, 0, 0), (0, 0, 1), 8),
-    ('link_8.0', 'link_9.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 9),
-    ('link_9.0', 'link_10.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 10),
-    ('link_10.0', 'link_11.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 11),
-    ('link_11.0', 'link_11.0_tip', (0, 0, .0147), (0, 0, -1.57), None, None),
-    ('base_link', 'link_4.0', (0, 0, .0007), (0, 0, 0), (0, 0, 1), 4),
-    ('link_4.0', 'link_5.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 5),
-    ('link_5.0', 'link_6.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 6),
-    ('link_6.0', 'link_7.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 7),
-    ('link_7.0', 'link_7.0_tip', (0, 0, .0147), (0, 0, 0), None, None),
-    ('base_link', 'link_0.0', (0, -.0435, -.001542), (.08726646255, 0, 0), (0, 0, 1), 0),
-    ('link_0.0', 'link_1.0', (0, 0, .0164), (0, 0, 0), (0, 1, 0), 1),
-    ('link_1.0', 'link_2.0', (0, 0, .054), (0, 0, 0), (0, 1, 0), 2),
-    ('link_2.0', 'link_3.0', (0, 0, .0384), (0, 0, 0), (0, 1, 0), 3),
-    ('link_3.0', 'link_3.0_tip', (0, 0, .0147), (0, 0, 1.57), None, None),
-    ('base_link', 'link_12.0', (-.0182, -.019333, -.045987), (0, -1.65806278845, 1.5707963259), (1, 0, 0), 12),
-    ('link_12.0', 'link_13.0', (-.027, -.005, .0399), (0, 0, 0), (0, 0, -1), 13),
-    ('link_13.0', 'link_14.0', (0, 0, .0177), (0, 0, 0), (0, 1, 0), 14),
-    ('link_14.0', 'link_15.0', (0, 0, .0514), (0, 0, 0), (0, 1, 0), 15),
-    ('link_15.0', 'link_15.0_tip', (0, 0, .0303), (0, 0, 1.047), None, None),
-]
 # NeuralFeels labels the two outer fingers opposite to the simulator URDF.
 SOURCE_FINGERS = {'index': 'ring', 'middle': 'middle', 'ring': 'index', 'thumb': 'thumb'}
 EXPORT_JOINT_NUMBERS = [8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15]
 
 
 class NeuralFeelsAllegro:
-    """NumPy FK equivalent to stock Allegro.get_fk, with numeric URDF joint order.
+    """FK of the simulation hand, accepting joints in saved NeuralFeels order.
 
-    In the stock loader, the index/ring swap followed by torchkin's traversal map
-    assigns saved q[i] to joint_i.0. Do not repeat either permutation here.
+    Only finger/joint ordering and the tip-local camera convention are converted.
+    Geometry comes from the active URDF; no correction to stock NeuralFeels is made.
     """
-    def __init__(self):
-        self.joints = []
-        for parent, child, xyz, rpy, axis, number in ALLEGRO_JOINTS:
-            transform = np.eye(4)
-            transform[:3, :3] = Rotation.from_euler('xyz', rpy).as_matrix()
-            transform[:3, 3] = xyz
-            self.joints.append((parent, child, transform, None if axis is None else np.array(axis, float), number))
+    def __init__(self, urdf_path):
+        root = ET.parse(urdf_path).getroot()
+        by_child = {j.find('child').get('link'): j for j in root.findall('joint')}
+        joint_indices = {f'joint_{number}_0': i for i, number in enumerate(EXPORT_JOINT_NUMBERS)}
+        source_tips = dict(index=3, middle=7, ring=11, thumb=15)
+        self.chains = []
+        for source in SOURCE_FINGERS.values():
+            child = f'link_{source_tips[source]}_0_tip'
+            chain = []
+            visited = set()
+            while child != 'base_link':
+                if child in visited:
+                    raise ValueError(f'Cycle in hand URDF at {child}')
+                visited.add(child)
+                joint = by_child[child]
+                origin = joint.find('origin')
+                xyz = np.fromstring(origin.get('xyz', '0 0 0') if origin is not None else '0 0 0', sep=' ')
+                rpy = np.fromstring(origin.get('rpy', '0 0 0') if origin is not None else '0 0 0', sep=' ')
+                transform = np.eye(4)
+                transform[:3, :3] = Rotation.from_euler('xyz', rpy).as_matrix()
+                transform[:3, 3] = xyz
+                axis, index = None, None
+                if joint.get('type') != 'fixed':
+                    if joint.get('type') not in ('revolute', 'continuous'):
+                        raise ValueError(f"Unsupported hand joint type: {joint.get('type')}")
+                    axis_element = joint.find('axis')
+                    axis = np.fromstring(axis_element.get('xyz') if axis_element is not None else '1 0 0', sep=' ')
+                    axis = axis / np.linalg.norm(axis)
+                    index = joint_indices[joint.get('name')]
+                chain.append((transform, axis, index))
+                child = joint.find('parent').get('link')
+            self.chains.append(chain[::-1])
 
     def poses(self, q, base):
-        transforms = {'base_link': base}
-        for parent, child, origin, axis, number in self.joints:
-            motion = np.eye(4)
-            if number is not None:
-                motion[:3, :3] = Rotation.from_rotvec(axis * q[number]).as_matrix()
-            transforms[child] = transforms[parent] @ origin @ motion
-        tips = np.stack([transforms[f'link_{i}.0_tip'] for i in [3, 7, 11, 15]])
+        tips = []
+        for chain in self.chains:
+            transform = np.array(base, dtype=float, copy=True)
+            for origin, axis, index in chain:
+                motion = np.eye(4)
+                if index is not None:
+                    motion[:3, :3] = Rotation.from_rotvec(axis * q[index]).as_matrix()
+                transform = transform @ origin @ motion
+            tips.append(transform)
+        tips = np.stack(tips)
         return tips, tips @ NEURALFEELS_TIP_TO_CAMERA
 
 

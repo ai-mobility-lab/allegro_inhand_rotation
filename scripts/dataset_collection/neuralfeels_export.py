@@ -11,8 +11,8 @@ from .feelsight_writer import scene_segmentation_image
 class NeuralFeelsCapture:
     """Construct after capture_initial_tactile_render(), before collecting episodes.
 
-    Cameras already use the original NeuralFeels FK camera frames. Preserve full
-    images and verify the frame match before saving; no reprojection is required.
+    Cameras use the simulation hand with the NeuralFeels tip-local camera offset.
+    Preserve full images and verify poses against that hand's URDF before saving.
     """
 
     def __init__(self, env, tactile_size, depth_scale, mask_eps):
@@ -23,7 +23,7 @@ class NeuralFeelsCapture:
         self.mask_eps = mask_eps
         self.joint_names = [f"joint_{i}.0" for i in range(16)]
         self.joint_ids = [env.hand.joint_names.index(f"joint_{i}_0") for i in EXPORT_JOINT_NUMBERS]
-        self.neuralfeels_hand = NeuralFeelsAllegro()
+        self.neuralfeels_hand = NeuralFeelsAllegro(env.hand.cfg.spawn.asset_path)
         intrinsics = [self._intrinsics(env.tactile_sensors[f]._camera_sensor, self.size) for f in FINGER_NAMES]
         if any(k != intrinsics[0] for k in intrinsics[1:]):
             raise ValueError("NeuralFeels requires identical tactile intrinsics for all fingers")
@@ -68,7 +68,7 @@ class NeuralFeelsCapture:
             camera = sensor._camera_sensor
             source_pose = pose(camera.data.pos_w[0], camera.data.quat_w_opengl[0])
             if not np.allclose(source_pose, camera_poses[i], atol=2e-5, rtol=0):
-                raise ValueError(f"{target}: simulator camera differs from NeuralFeels FK. "
+                raise ValueError(f"{target}: simulator camera differs from active hand URDF FK. "
                                  "Check the hand URDF, cached USD, joint mapping and camera offset.")
             tactile[target] = dict(rgb=rgb, depth=np.where(contact, -depth, np.nan).astype(np.float32))
 

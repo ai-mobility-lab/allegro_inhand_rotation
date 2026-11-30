@@ -1,8 +1,13 @@
-# Export for unmodified NeuralFeels
+# Export in NeuralFeels format using the simulation hand geometry
 
-Both collectors now write data for the original NeuralFeels `Allegro`,
-`TactileDataset`, `DigitSensor`, and `RealsenseSensor` classes. No NeuralFeels code
-changes or extra loader fields are required.
+Both collectors write the original NeuralFeels dataset format. No extra loader
+fields are required, but NeuralFeels' hand kinematics must match the simulation
+URDF used for collection (accounting for the finger/joint naming below).
+The current elastomer URDF has thumb-tip yaw `0`, whereas the original NeuralFeels
+configuration has yaw `1.047` radians. Update NeuralFeels' corresponding fixed
+thumb-tip joint before consuming these recordings; collection does not compensate
+for that difference. Generate grasp caches and train the policy with the same hand
+geometry used for collection.
 
 ## Collection
 
@@ -40,17 +45,18 @@ absolute replacement. Every episode initializes from the matching `s08` grasp ca
 under `cache/<object>/`; a missing cache must be generated at that scale. These
 defaults can be changed explicitly with Hydra overrides after `--`.
 
-The collector does not need a NeuralFeels checkout. The kinematic chain of NeuralFeels'
-`data/assets/allegro/allegro_digit_left_ball.urdf` is embedded in `neuralfeels_compat.py`
-(`ALLEGRO_JOINTS`) and used to check that the simulator cameras match NeuralFeels FK.
+The collector does not need a NeuralFeels checkout. `neuralfeels_compat.py` reads
+the active hand's `spawn.asset_path`, resolved from `task.env.asset.handAsset`,
+and uses that URDF to check the simulator camera poses. It does not load the
+reference copy `allegro_digit_left_neuralfeels.urdf` unless explicitly selected
+as the simulation asset.
 
 ## Code layout and asset dependencies
 
 - `sensors.py` constructs the camera rig and tactile sensors.
 - `neuralfeels_export.py` captures images, intrinsics and poses from the simulator.
-- `neuralfeels_compat.py` provides the stock loader's joint/finger mapping, forward
-  kinematics and tactile depth encoding. Its embedded URDF constants require no
-  external URDF file at runtime.
+- `neuralfeels_compat.py` provides the stock loader's joint/finger mapping and
+  tactile depth encoding, plus forward kinematics from the active simulation URDF.
 - `feelsight_writer.py` saves direct RGB/depth images with supplied intrinsics.
   The old projected point-cloud input and adaptive camera intrinsics are no longer
   supported; the saved dataset format is unchanged.
@@ -119,13 +125,13 @@ IsaacLab convention:    opengl
 
 The far clip is 50 mm so the gel is visible from this camera position. The nominal
 22 mm distance sets the camera aperture/FOV; actual depth comes from the sensor.
-The hand URDF must also match the NeuralFeels kinematic geometry after finger
-renaming, including the thumb joint-13 origin and thumb-tip rotation.
+When loading the recordings, NeuralFeels must use matching kinematic geometry
+after finger renaming, including the thumb joint-13 origin and thumb-tip rotation.
 
-The collector checks every camera's world pose against NeuralFeels FK on every
+The collector checks every camera's world pose against the active hand URDF FK on every
 saved frame. A disagreement raises an error, identifying a possible URDF, USD
-cache, joint mapping, or camera-offset mismatch. It never hides a mismatch by
-reprojecting onto a larger image canvas.
+cache, joint mapping, or camera-offset mismatch. It does not change joint values,
+rotate images, or reproject them to reconcile different hand configurations.
 
 - Joint values are gathered by name: simulator joints `8..11, 4..7, 0..3, 12..15`
   become the saved NeuralFeels joint blocks.
