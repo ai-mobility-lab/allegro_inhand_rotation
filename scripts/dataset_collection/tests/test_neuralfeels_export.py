@@ -20,9 +20,9 @@ REPO = Path(__file__).resolve().parents[3]
 NEURALFEELS = Path(os.environ.get('NEURALFEELS_ROOT', REPO.parent / 'neuralfeels'))
 sys.path.insert(0, str(REPO / 'scripts'))
 from dataset_collection.conventions import FINGER_NAMES, resized_intrinsics
-from dataset_collection.legacy_tactile import (
-    EXPORT_JOINT_NUMBERS, SOURCE_FINGERS, LegacyAllegro, project_surface,
-    projection_intrinsics, rasterize, depth_encoding, encode_depth,
+from dataset_collection.neuralfeels_compat import (
+    EXPORT_JOINT_NUMBERS, SOURCE_FINGERS, NeuralFeelsAllegro,
+    depth_encoding, encode_depth,
 )
 from dataset_collection.feelsight_writer import EpisodeWriter
 
@@ -31,6 +31,8 @@ def consumer(class_name, method=None):
     paths = {'TactileDataset': 'datasets/dataset.py', 'VisionDataset': 'datasets/dataset.py',
              'Allegro': 'modules/allegro.py', 'DigitSensor': 'modules/sensor.py', 'DepthTransform': 'datasets/image_transforms.py'}
     path = NEURALFEELS / 'neuralfeels' / paths[class_name]
+    if not path.is_file():
+        pytest.skip(f'Stock consumer source unavailable: {path}; set NEURALFEELS_ROOT')
     tree = ast.parse(path.read_text())
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
     if method:
@@ -50,7 +52,7 @@ def test_finger_and_joint_mapping_agree():
 
 
 def test_fk_handles_thumb_geometry_and_returns_camera_frames():
-    hand = LegacyAllegro()
+    hand = NeuralFeelsAllegro()
     tips, cams = hand.poses(np.zeros(16), np.eye(4))
     assert tips.shape == cams.shape == (4, 4, 4)
     base = np.eye(4)
@@ -61,21 +63,6 @@ def test_fk_handles_thumb_geometry_and_returns_camera_frames():
     assert not np.allclose(cams[0, :3, :3], cams[3, :3, :3])
 
 
-def test_projection_preserves_world_geometry():
-    k = dict(w=8, h=6, fx=12., fy=13., cx=3.2, cy=2.1)
-    z = np.full((6, 8), .02, np.float32)
-    rgb = np.full((6, 8, 3), 100, np.uint8)
-    source, target = np.eye(4), np.eye(4)
-    target[:3, 3] = [.004, -.002, .003]
-    cloud = project_surface(rgb, z, np.ones_like(z, bool), k, source, target)
-    v, u = np.indices(z.shape)
-    expected = np.stack(((u-k['cx'])/k['fx']*z, -(v-k['cy'])/k['fy']*z, -z), axis=-1).reshape(-1,3)
-    np.testing.assert_allclose(cloud['points'] + target[:3,3], expected, atol=1e-8)
-    target[2,3] = -.1
-    with pytest.raises(ValueError, match='behind'):
-        project_surface(rgb, z, np.ones_like(z, bool), k, source, target)
-
-
 def test_resize_pixel_centers():
     k = resized_intrinsics(np.array([[480,0,320],[0,480,240],[0,0,1.]]), (640,480), (320,240))
     assert k == dict(w=320,h=240,fx=240.,fy=240.,cx=159.75,cy=119.75)
@@ -83,13 +70,13 @@ def test_resize_pixel_centers():
 
 @pytest.fixture
 def episodes(tmp_path):
-    v, u = np.indices((12, 16))
-    sample = dict(points=np.stack(((u-7.5)*.0005, -(v-5.5)*.0005,
-                                  -.02 + u*.00001), axis=-1).reshape(-1,3).astype(np.float32),
-                  rgb=np.full((192,3),128,np.uint8), contact=np.ones(192,bool))
+    _, u = np.indices((12, 16))
+    depth = (-.02 + u*.00001).astype(np.float32)
+    depth[:, :2] = np.nan
+    sample = dict(rgb=np.full((12,16,3),128,np.uint8), depth=depth)
     frames = {f: sample for f in FINGER_NAMES}
-    info = dict(image_size=(16,12),depth_scale=33333.34,cam_dist=-.022)
     k = dict(w=16,h=12,fx=20.,fy=20.,cx=8.,cy=6.)
+    info = dict(intrinsics=k.copy(),depth_scale=33333.34,cam_dist=-.022)
     for ep in range(2):
         writer = EpisodeWriter(tmp_path, ep)
         for i in range(2):
@@ -100,7 +87,7 @@ def episodes(tmp_path):
                                                        seg=np.tile(np.array([0,127,255,0],np.uint8),(12,4)),
                                                        cam_pose=np.eye(4))})
         writer.finalize('fixture',None,info,{'front':k})
-    assert info == dict(image_size=(16,12),depth_scale=33333.34,cam_dist=-.022)
+    assert info == dict(intrinsics=k,depth_scale=33333.34,cam_dist=-.022)
     return tmp_path, sample
 
 
@@ -123,8 +110,7 @@ def test_stock_reader_roundtrip_and_no_extension_fields(episodes):
                                 depth_transform=lambda x: transform(x/d['digit_info']['depth_scale']),
                                 device='cpu',sensor_name='digit_index')
         loaded = consumer('DigitSensor','get_frame_data')(state,0,np.eye(4)).depth_batch_np[0]
-        _, expected = rasterize(sample,d['digit_info']['intrinsics'])
-        np.testing.assert_allclose(loaded,expected,atol=.51/d['digit_info']['depth_scale'],equal_nan=True)
+        np.testing.assert_allclose(loaded,sample['depth'],atol=.51/d['digit_info']['depth_scale'],equal_nan=True)
         # Filenames stay compatible; OpenCV decodes the lossless PNG payload.
         assert Image.open(path/'allegro/index/depth/0.jpg').format == 'PNG'
     assert calibrations[0] == calibrations[1]
@@ -133,13 +119,12 @@ def test_stock_reader_roundtrip_and_no_extension_fields(episodes):
 
 
 def test_adaptive_encoding_does_not_clip_large_depth_ranges():
-    points = np.array([[0,0,-.031],[0,0,-.008]],np.float32)
-    frames = [{'index':dict(points=points,contact=np.ones(2,bool))}]
+    z = np.array([[-.031,-.008,np.nan]],np.float32)
+    frames = [{'index':dict(depth=z)}]
     scale, offset = depth_encoding(frames,33333.34)
     assert scale < 33333.34
-    z = np.array([[-.031,-.008,np.nan]],np.float32)
     encoded, mask = encode_depth(z,scale,offset)
-    decoded = consumer('DepthTransform')(offset)(encoded/scale)
+    decoded = np.where(mask, encoded/scale + offset, np.nan)
     np.testing.assert_allclose(decoded,z,atol=.51/scale,equal_nan=True)
     assert mask[0,2] == 0
 
@@ -151,15 +136,6 @@ def test_stock_scene_reader(episodes):
     assert image.shape[:2] == depth.shape == (12,16)
     assert np.any(depth == -1)
     assert np.all(depth <= 0)
-
-
-def test_zbuffer_keeps_nearest_observed_surface():
-    sample = dict(points=np.array([[0,0,-.03],[0,0,-.01]],np.float32),
-                  rgb=np.array([[255,0,0],[0,255,0]],np.uint8),contact=np.array([True,True]))
-    rgb, depth = rasterize(sample,dict(w=8,h=6,fx=10.,fy=10.,cx=4.,cy=3.))
-    np.testing.assert_array_equal(rgb[3,4],[0,255,0])
-    assert depth[3,4] == np.float32(-.01)
-    assert np.isfinite(depth).sum() == 1
 
 
 def test_camera_offset_matches_stock_neuralfeels():

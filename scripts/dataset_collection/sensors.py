@@ -1,5 +1,5 @@
 # --------------------------------------------------------
-# Sensor rig for stage-2 dataset collection: an external RGB-D + instance-segmentation
+# Sensor rig for stage-1 and stage-2 dataset collection: RGB-D + instance-segmentation
 # "scene" camera plus four DIGIT VisuoTactileSensors, bolted onto `AllegroHandHoraEnv`
 # (which by itself has no cameras or tactile sensing at all -- see
 # `hora/tasks/isaaclab/allegro_hand_hora_env.py`).
@@ -12,9 +12,8 @@
 # already replicated the hand's `link_*_tip_elastomer` bodies into every env -- sensors
 # nested under those prim paths need them to already exist).
 #
-# DIGIT camera placement mirrors `inhand_rotation`'s own
-# `inhand_rotation_env_cfg.py`/`scripts/tools/tacsl_sensor_demo.py` (same physical
-# sensor, same `allegro_*_digit_left_elastomer.urdf` derived asset).
+# DIGIT cameras use the NeuralFeels frames defined in `conventions.py`, attached
+# to this repository's `assets/allegro/allegro_digit_left_elastomer.urdf`.
 # --------------------------------------------------------
 
 from __future__ import annotations
@@ -43,8 +42,7 @@ from .conventions import FINGER_NAMES, NEURALFEELS_TIP_TO_CAMERA, NEURALFEELS_CA
 HOUSING_LINKS = {"index": "link_3_0_tip", "middle": "link_7_0_tip", "ring": "link_11_0_tip", "thumb": "link_15_0_tip"}
 ELASTOMER_LINKS = {f: f"{link}_elastomer" for f, link in HOUSING_LINKS.items()}
 
-# ---- DIGIT camera intrinsics (Lambeta et al. 2020 spec) -- same constants/derivation as
-# inhand_rotation's `inhand_rotation_env_cfg.py`/`tacsl_sensor_demo.py`.
+# ---- DIGIT camera intrinsics (Lambeta et al. 2020 spec).
 DIGIT_FOCAL_LENGTH_MM = 1.15
 DIGIT_WORKING_DISTANCE_MM = 22.0  # nominal distance used to size the field of view
 DIGIT_SENSING_FIELD_MM = (16.0, 19.0)  # (horizontal, vertical)
@@ -56,27 +54,15 @@ DIGIT_CAMERA_OFFSET_POS = tuple(NEURALFEELS_TIP_TO_CAMERA[:3, 3])
 DIGIT_CAMERA_OFFSET_ROT = NEURALFEELS_CAMERA_QUAT_WXYZ
 
 
-def pinhole_intrinsics(width: int, height: int, focal_length_mm: float, h_aperture_mm: float, v_aperture_mm: float) -> dict:
-    """Standard pinhole intrinsics for an IsaacLab `PinholeCameraCfg` at a given render resolution."""
-    return {
-        "w": int(width),
-        "h": int(height),
-        "fx": float(focal_length_mm * width / h_aperture_mm),
-        "fy": float(focal_length_mm * height / v_aperture_mm),
-        "cx": float(width) / 2.0,
-        "cy": float(height) / 2.0,
-    }
-
-
 def build_digit_render_cfg(calib_dir) -> GelSightRenderCfg:
     """DIGIT Taxim render config, reading real calibration data from `calib_dir`.
 
     `VisuoTactileSensor` only ever produces tactile depth/RGB when `enable_camera_tactile
     =True` (see `visuotactile_sensor.py:_initialize_camera_tactile`), and that path
     unconditionally constructs a `GelsightRender`, which raises `FileNotFoundError` unless
-    `bg.jpg` + `polycalib.npz` (+ optionally `real_bg.npy`) exist under `calib_dir` -- there
-    is no depth-only fallback. This repo does not ship that calibration data itself; the
-    default caller path points at the sibling `inhand_rotation` project's copy.
+    its calibration files exist under `calib_dir`; there is no depth-only fallback.
+    This configuration requires `bg.jpg`, `polycalib.npz`, and `real_bg.npy`.
+    Callers default to this repository's tracked `assets/digit_data` directory.
     """
     from pathlib import Path
 
@@ -87,8 +73,7 @@ def build_digit_render_cfg(calib_dir) -> GelSightRenderCfg:
         raise FileNotFoundError(
             f"DIGIT Taxim calibration files {missing} not found under {calib_dir}. Pass "
             "--digit_calib_dir pointing at a directory with bg.jpg + polycalib.npz + "
-            "real_bg.npy (e.g. inhand_rotation/source/inhand_rotation/inhand_rotation/"
-            "assets/digit_data)."
+            "real_bg.npy (default: assets/digit_data in this repository)."
         )
     return GelSightRenderCfg(
         base_data_path=str(calib_dir.parent),
@@ -115,7 +100,7 @@ def build_digit_camera_cfg(tip_link_name: str, render_cfg: GelSightRenderCfg) ->
             focal_length=DIGIT_FOCAL_LENGTH_MM,
             horizontal_aperture=DIGIT_HORIZONTAL_APERTURE_MM,
             vertical_aperture=DIGIT_VERTICAL_APERTURE_MM,
-            # The legacy camera sits behind the housing origin; the gel is now
+            # The NeuralFeels camera sits behind the housing origin; the gel is now
             # about 20 mm away, beyond the previous 20 mm far clip.
             # Camera transform initialization is handled before baseline capture below.
             clipping_range=(0.001, 0.05),

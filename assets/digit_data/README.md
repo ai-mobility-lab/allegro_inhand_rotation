@@ -5,7 +5,9 @@ example-based model (Si & Yuan, 2022, https://arxiv.org/abs/2109.04027). This re
 photometric calibration data captured from a physical sensor — it cannot be derived from the
 DIGIT paper's published spec (size/resolution/sensing field) alone.
 
-Drop the following two files, captured from a real DIGIT sensor, into this directory:
+This repository includes the following calibration files. Dataset collectors and
+sensor tools use this directory by default; pass `--digit_calib_dir` to use another
+sensor's calibration.
 
 - `bg.jpg` — a reference background image (no contact) from the sensor's camera.
 - `polycalib.npz` — polynomial photometric-stereo calibration data, containing three arrays
@@ -14,8 +16,8 @@ Drop the following two files, captured from a real DIGIT sensor, into this direc
   (https://github.com/Robo-Touch/Taxim) for the calibration procedure that produces this file
   from a set of calibration images (e.g. ball-indentation images at known depths/positions).
 
-Until these are added, `DIGIT_CFG` in `inhand_rotation/assets/digit_sensor_cfg.py` cannot be used
-with `enable_camera_tactile=True` — `GelsightRender.__init__` raises `FileNotFoundError` if either
-file is missing (see `isaaclab_contrib/sensors/tacsl_sensor/visuotactile_render.py`).
+- `real_bg.npy` — the real background height data used by this render configuration.
 
-An optional `real_bg.npy` (real background height data) may also be added; it is not required.
+`build_digit_render_cfg()` in `scripts/dataset_collection/sensors.py` checks that
+all three files exist before enabling camera-based tactile rendering. No sibling
+`inhand_rotation` or Taxim checkout is needed to load these files.

@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 from .conventions import FINGER_NAMES, resized_intrinsics
-from .legacy_tactile import EXPORT_JOINT_NUMBERS, LegacyAllegro, SOURCE_FINGERS
+from .neuralfeels_compat import EXPORT_JOINT_NUMBERS, NeuralFeelsAllegro, SOURCE_FINGERS
 from .feelsight_writer import scene_segmentation_image
 
 
@@ -23,7 +23,7 @@ class NeuralFeelsCapture:
         self.mask_eps = mask_eps
         self.joint_names = [f"joint_{i}.0" for i in range(16)]
         self.joint_ids = [env.hand.joint_names.index(f"joint_{i}_0") for i in EXPORT_JOINT_NUMBERS]
-        self.legacy_hand = LegacyAllegro()
+        self.neuralfeels_hand = NeuralFeelsAllegro()
         intrinsics = [self._intrinsics(env.tactile_sensors[f]._camera_sensor, self.size) for f in FINGER_NAMES]
         if any(k != intrinsics[0] for k in intrinsics[1:]):
             raise ValueError("NeuralFeels requires identical tactile intrinsics for all fingers")
@@ -52,7 +52,7 @@ class NeuralFeelsCapture:
 
         base_pose = pose(env.hand.data.root_pos_w[0], env.hand.data.root_quat_w[0])
         joint_state = self._numpy(env.hand.data.joint_pos[0, self.joint_ids]).astype(np.float32)
-        finger_poses, camera_poses = self.legacy_hand.poses(joint_state, base_pose)
+        finger_poses, camera_poses = self.neuralfeels_hand.poses(joint_state, base_pose)
         tactile = {}
         for i, target in enumerate(FINGER_NAMES):
             finger = SOURCE_FINGERS[target]
