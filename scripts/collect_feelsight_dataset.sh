@@ -10,6 +10,6 @@ OBJECT_TYPE=ycb_016_pear
 
 bash $Isaac_Lab -p scripts/collect_stage1_feelsight_dataset.py --enable_cameras --headless \
     --task LeftAllegroHandDigitContactHora \
-    --checkpoint outputs/LeftAllegroHandDigitContactHora/${OBJECT_TYPE}_gq_20/stage1_nn/best.pth \
-    --num_episodes 5 --episode_steps 600 --output_dir data/feelsight_sim_test \
+    --checkpoint outputs/LeftAllegroHandDigitContactHora/${OBJECT_TYPE}_gq_10_new_init/stage1_nn/best.pth \
+    --num_episodes 5 --episode_steps 400 --output_dir data/feelsight_sim_test \
     --object_name ${OBJECT_TYPE}

@@ -100,6 +100,7 @@ train:
         cfg = load_evaluation_config(self.args, [])
         self.assertEqual(cfg.task.name, "LeftAllegroHandDigitHora")
         self.assertEqual(cfg.task.env.reward.graspQualityRewardScale, .1)
+        self.assertEqual(cfg.task.env.reward.rotationDirection, -1)  # legacy snapshot
         self.assertEqual(cfg.task.env.object.type, "training_object")
         self.assertEqual(cfg.task.sim.dt, .0125)
         self.assertEqual(list(cfg.train.network.mlp.units), [13, 7])
@@ -130,6 +131,39 @@ train:
         self.assertEqual(cfg.task.env.numEnvs, 4)
         self.assertEqual(cfg.train.algo, "ProprioAdapt")
         self.assertTrue(cfg.train.ppo.proprio_adapt)
+
+    def test_saved_rotation_direction_is_used_for_both_stages(self):
+        for direction in (-1, 1):
+            saved = OmegaConf.load(self.source)
+            saved.task.env.reward.rotationDirection = direction
+            OmegaConf.save(saved, self.source)
+            for stage in (1, 2):
+                self.args.stage = stage
+                cfg = load_evaluation_config(self.args, [])
+                self.assertEqual(cfg.task.env.reward.rotationDirection, direction)
+
+    def test_rotation_direction_override_and_validation(self):
+        cfg = load_evaluation_config(self.args, ["++task.env.reward.rotationDirection=1"])
+        self.assertEqual(cfg.task.env.reward.rotationDirection, 1)
+        for value in ("0", "2", "true", "clockwise", "null"):
+            with self.assertRaisesRegex(ValueError, "rotationDirection must be"):
+                load_evaluation_config(self.args, [f"++task.env.reward.rotationDirection={value}"])
+
+    def test_training_tasks_inherit_and_accept_direction_override(self):
+        import hydra
+        from evaluate_policy import REPO_ROOT
+
+        # Register the repository's resolvers before composing training configs.
+        load_evaluation_config(self.args, [])
+        with hydra.initialize_config_dir(config_dir=str(REPO_ROOT / "configs"), version_base=None):
+            for task in ("AllegroHandHora", "LeftAllegroHandHora", "RightAllegroHandHora",
+                         "LeftAllegroHandDigitHora", "LeftAllegroHandDigitContactHora"):
+                cfg = hydra.compose(config_name="config", overrides=[f"task={task}"])
+                self.assertEqual(cfg.task.env.reward.rotationDirection, -1)
+                cfg = hydra.compose(config_name="config", overrides=[
+                    f"task={task}", "task.env.reward.rotationDirection=1",
+                ])
+                self.assertEqual(cfg.task.env.reward.rotationDirection, 1)
 
     def test_training_script_force_overrides_use_task_defaults(self):
         original = self.source.read_bytes()

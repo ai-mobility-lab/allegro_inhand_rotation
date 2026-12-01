@@ -13,7 +13,7 @@
 # nested under those prim paths need them to already exist).
 #
 # DIGIT cameras use the NeuralFeels frames defined in `conventions.py`, attached
-# to this repository's `assets/allegro/allegro_digit_left_elastomer.urdf`.
+# to this repository's `assets/allegro/allegro_digit_left_custom.urdf`.
 # --------------------------------------------------------
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from hora.tasks.isaaclab.allegro_hand_contact_hora_env import AllegroHandContact
 
 from .conventions import FINGER_NAMES, NEURALFEELS_TIP_TO_CAMERA, NEURALFEELS_CAMERA_QUAT_WXYZ
 
-# raw Allegro joint numbering used by `allegro_digit_left_elastomer.urdf` (and by
+# raw Allegro joint numbering used by `allegro_digit_left_custom.urdf` (and by
 # `configs/task/LeftAllegroHandDigitHora.yaml`'s `fingertipLinkNames`): index -> link_3,
 # middle -> link_7, ring -> link_11, thumb -> link_15.
 HOUSING_LINKS = {"index": "link_3_0_tip", "middle": "link_7_0_tip", "ring": "link_11_0_tip", "thumb": "link_15_0_tip"}

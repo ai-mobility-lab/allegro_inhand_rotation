@@ -167,7 +167,7 @@ python allegro_right_left.py
 **URDF 파일 위치:**
 - 오른손: `assets/allegro/allegro_right.urdf`
 - 왼손: `assets/allegro/allegro_left.urdf`
-- 왼손 + DIGIT 촉각 손가락 끝: `assets/allegro/allegro_digit_left_elastomer.urdf`
+- 왼손 + DIGIT 촉각 손가락 끝: `assets/allegro/allegro_digit_left_custom.urdf`
 
 **시각화:**
 

@@ -53,7 +53,7 @@ def test_finger_and_joint_mapping_agree():
 
 
 def test_fk_handles_thumb_geometry_and_returns_camera_frames():
-    hand = NeuralFeelsAllegro(REPO / 'assets/allegro/allegro_digit_left_elastomer.urdf')
+    hand = NeuralFeelsAllegro(REPO / 'assets/allegro/allegro_digit_left_custom.urdf')
     tips, cams = hand.poses(np.zeros(16), np.eye(4))
     assert tips.shape == cams.shape == (4, 4, 4)
     base = np.eye(4)
@@ -68,7 +68,7 @@ def test_fk_preserves_active_thumb_geometry_without_compensation(tmp_path):
     from scipy.spatial.transform import Rotation
     from dataset_collection.conventions import NEURALFEELS_TIP_TO_CAMERA
 
-    path = REPO / 'assets/allegro/allegro_digit_left_elastomer.urdf'
+    path = REPO / 'assets/allegro/allegro_digit_left_custom.urdf'
     tree = ET.parse(path)
     origin = tree.find("joint[@name='joint_15_0_tip']/origin")
     assert origin.get('rpy') == '0 0 0'
