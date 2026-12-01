@@ -146,7 +146,7 @@ This script loads both the right and left hand models in a single environment, a
 **URDF Files Location:**
 - Right hand: `assets/allegro/allegro_right.urdf`
 - Left hand: `assets/allegro/allegro_left.urdf`
-- Left hand + DIGIT tactile fingertips: `assets/allegro/allegro_digit_left_elastomer.urdf`
+- Left hand + DIGIT tactile fingertips: `assets/allegro/allegro_digit_left_custom.urdf`
 
 **Visualization:**
 

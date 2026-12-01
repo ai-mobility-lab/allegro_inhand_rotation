@@ -230,7 +230,7 @@ def main():
 
         The elastomer's local +X axis is the pad's own outward normal (the gel pad bulges out of
         the housing's local +X face -- see `dataset_collection/sensors.py`'s `DIGIT_CAMERA_OFFSET_POS`
-        docstring, which notes this repo's `allegro_digit_left_elastomer.urdf` shares
+        docstring, which notes this repo's `allegro_digit_left_custom.urdf` shares
         `inhand_rotation`'s elastomer geometry); the elastomer link's own authored orientation
         matches the tip housing's, so rotating local +X by the elastomer's own world quaternion
         gives that outward direction directly, with no dependency on the hand's current joint pose.

@@ -3,11 +3,40 @@
 Both collectors write the original NeuralFeels dataset format. No extra loader
 fields are required, but NeuralFeels' hand kinematics must match the simulation
 URDF used for collection (accounting for the finger/joint naming below).
-The current elastomer URDF has thumb-tip yaw `0`, whereas the original NeuralFeels
-configuration has yaw `1.047` radians. Update NeuralFeels' corresponding fixed
-thumb-tip joint before consuming these recordings; collection does not compensate
-for that difference. Generate grasp caches and train the policy with the same hand
-geometry used for collection.
+Select the simulation hand with `task.env.asset.handVariant=custom` (default,
+thumb-tip yaw `0`) or `task.env.asset.handVariant=neuralfeels` (thumb-tip yaw
+`1.047` radians). These select `allegro_digit_left_custom.urdf` and
+`allegro_digit_left_neuralfeels.urdf` respectively. When reading custom-hand recordings
+in NeuralFeels, update its corresponding fixed thumb-tip joint to yaw `0`;
+collection does not compensate for geometry differences.
+
+## Select a hand for grasp generation and training
+
+Set `env.asset.handVariant` in `configs/task/LeftAllegroHandDigitHora.yaml`, or
+pass the override consistently to grasp generation and both training stages:
+
+```bash
+bash scripts/gen_grasp.sh 0 task.env.asset.handVariant=neuralfeels
+bash scripts/train_s1.sh 0 42 pear_neuralfeels task.env.asset.handVariant=neuralfeels
+bash scripts/train_s2.sh 0 42 pear_neuralfeels task.env.asset.handVariant=neuralfeels
+```
+
+The object settings must also match across these commands. `gen_train.sh` forwards
+additional Hydra overrides to both generation and stage-1 training. The selector
+is inherited by `LeftAllegroHandDigitGrasp`, `LeftAllegroHandDigitHora`, and
+`LeftAllegroHandDigitContactHora`. Use a separate training run name per hand.
+
+Grasp caches remain under `cache/<object>/`, with distinct names:
+
+| Hand variant | Cache filename at scale 0.8 |
+| --- | --- |
+| `custom` | `allegro_digit_left_custom_grasp_50k_s08.npy` |
+| `neuralfeels` | `allegro_digit_left_grasp_50k_s08.npy` (existing caches) |
+
+Generate custom-hand caches before training or evaluating that hand. Cache files
+are not copied or substituted between variants. Both hands use the same link
+names, so grasp contacts, compliant pads, tactile cameras, and exported forward
+kinematics follow the selected URDF without separate sensor settings.
 
 ## Collection
 
@@ -25,6 +54,12 @@ Both stage collectors also support `--task LeftAllegroHandDigitContactHora`.
 Use a checkpoint trained for that task and the corresponding stage; the contact
 task adds 12 fingertip force values to the 9 object privileged observations.
 The collectors retain its contact sensors and reward alongside the dataset cameras.
+Both collectors now load the checkpoint's saved training configuration, including
+the hand asset, cache name, rotation direction, and network dimensions. They find
+`config.yaml` or `config_*.yaml` beside the checkpoint or in its parent run directory,
+just like `evaluate_policy.py`. Use `--training_config /path/to/config.yaml` if
+discovery is ambiguous or the snapshot lives elsewhere; missing snapshots are an
+error. `--task` is optional and checks the saved task when supplied.
 For example, in the IsaacLab Python environment:
 
 ```bash
@@ -36,6 +71,7 @@ python scripts/collect_stage1_feelsight_dataset.py --enable_cameras --headless \
 
 For stage 2, use `collect_stage2_feelsight_dataset.py` and a `stage2_nn` checkpoint.
 Without `--checkpoint`, the default is `outputs/<task>/baseline/stageN_nn/best.pth`.
+Without `--task`, that default checkpoint path uses `LeftAllegroHandDigitHora`.
 Without `--object_name`, the object type comes from the task configuration (or a
 `task.env.object.type=...` override after `--`).
 
@@ -44,6 +80,18 @@ matching evaluation. This is a multiplier on the object's URDF mesh scale, not a
 absolute replacement. Every episode initializes from the matching `s08` grasp cache
 under `cache/<object>/`; a missing cache must be generated at that scale. These
 defaults can be changed explicitly with Hydra overrides after `--`.
+
+Each episode includes `training_config.yaml` (the original snapshot) and
+`collection_config.yaml` (the resolved effective configuration). Old snapshots
+without `handVariant` retain their explicit hand asset and cache name, except that
+the former `allegro_digit_left_elastomer.urdf` path is mapped to
+`allegro_digit_left_custom.urdf`. The former `elastomer` selector is also accepted
+and normalized to `custom`. For a custom URDF, the previously incorrect
+`allegro_digit_left` cache prefix is corrected to `allegro_digit_left_custom` in
+memory; missing custom caches must be generated. The hand geometry is not changed
+to match a cache. Saved source files and existing cache files are unchanged. New
+snapshots with a selector are checked for asset/cache mismatches. No hand override
+is needed for evaluation or collection of a policy trained with the selector.
 
 The collector does not need a NeuralFeels checkout. `neuralfeels_compat.py` reads
 the active hand's `spawn.asset_path`, resolved from `task.env.asset.handAsset`,

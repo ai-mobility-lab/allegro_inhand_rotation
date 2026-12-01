@@ -5,7 +5,8 @@
 # pipeline need to be cpu to get the pairwise contact
 # no custom PD because bug in CPU mode
 # mass should be about 50g
-# Usage: ./gen_grasp.sh GPU_NUMBER
+# Usage: ./gen_grasp.sh GPU_NUMBER [Hydra overrides...]
+# Example: bash scripts/gen_grasp.sh 0 task.env.asset.handVariant=neuralfeels
 # Automatically runs for scales 0.66 to 0.9 with 0.2 intervals
 
 GPUS=$1
@@ -15,6 +16,7 @@ if [ -z "$GPUS" ]; then
     echo "Usage: ./gen_grasp.sh GPU_NUMBER"
     exit 1
 fi
+shift
 
 #task.env.numEnvs=20000, 80000, 98304
 
@@ -35,7 +37,7 @@ for SCALE in "${SCALES[@]}"; do
     task.env.randomization.randomizeFriction=False \
     task.env.randomization.randomizePDGains=False \
     task.env.randomization.randomizeScale=False \
-    train.ppo.priv_info=True
+    train.ppo.priv_info=True "$@" || exit $?
 
     echo "Completed SCALE ${SCALE}"
     echo ""

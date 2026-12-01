@@ -33,6 +33,27 @@ class EvaluationMetricsTests(unittest.TestCase):
         self.assertAlmostEqual(signed_rotation_radians(quat_z(0), quat_z(.5)), -.5)
         self.assertEqual(signed_rotation_radians(quat_z(0), [math.cos(.2), math.sin(.2), 0, 0]), 0)
 
+    def test_both_target_directions_and_small_angle_limit(self):
+        for direction in (-1, 1):
+            angles = np.linspace(0, direction * 5 * math.pi, 101)
+            quats = [quat_z(a) * (-1 if i % 2 else 1) for i, a in enumerate(angles)]
+            angle = sum(signed_rotation_radians(a, b, direction) for a, b in zip(quats, quats[1:]))
+            self.assertAlmostEqual(angle / (2 * math.pi), 2.5)
+            self.assertAlmostEqual(signed_rotation_radians(quat_z(0), quat_z(-direction * .5), direction), -.5)
+            self.assertEqual(signed_rotation_radians(quat_z(0), [math.cos(.2), math.sin(.2), 0, 0], direction), 0)
+            tiny = signed_rotation_radians(quat_z(0), quat_z(direction * 1e-14), direction)
+            self.assertAlmostEqual(tiny / 1e-14, 1)
+
+    def test_counterclockwise_target_survives_parallel_episode_resets(self):
+        tracker = ParallelEpisodeMetrics(2, 4, .1, rotation_direction=1)
+        for _ in range(2):
+            for env_id in tracker.active_env_ids:
+                tracker.add_step(env_id, quat_z(0), quat_z(math.pi / 2),
+                                 [np.ones((2, 2), dtype=bool)], False, True)
+        self.assertEqual(len(tracker.episodes), 4)
+        for row in tracker.episodes:
+            self.assertAlmostEqual(row["rotations"], .25)
+
     def test_full_image_threshold_inclusive_and_each_finger_counts(self):
         masks = [np.zeros((10, 10), dtype=np.uint8) for _ in range(4)]
         masks[0][0, 0] = 255  # exactly 1%, qualifies
@@ -165,6 +186,9 @@ class EvaluationMetricsTests(unittest.TestCase):
         self.assertEqual(tracker.episodes, [])
 
     def test_invalid_inputs_fail_instead_of_saving_misleading_metrics(self):
+        for direction in (0, 2, True, None, "1", float("nan")):
+            with self.assertRaisesRegex(ValueError, "rotationDirection must be"):
+                EpisodeMetrics(.05, rotation_direction=direction)
         for threshold in (-1, 101, float("nan")):
             with self.assertRaises(ValueError):
                 EpisodeMetrics(.05, threshold)

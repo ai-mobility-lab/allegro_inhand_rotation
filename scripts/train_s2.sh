@@ -3,12 +3,8 @@ GPUS=$1
 SEED=$2
 CACHE=$3
 
-array=( $@ )
-len=${#array[@]}
-EXTRA_ARGS=${array[@]:3:$len}
-EXTRA_ARGS_SLUG=${EXTRA_ARGS// /_}
-
-echo extra "${EXTRA_ARGS}"
+# Additional Hydra overrides, e.g. task.env.asset.handVariant=neuralfeels
+shift 3
 
 CUDA_VISIBLE_DEVICES=${GPUS} \
 python train.py task=LeftAllegroHandDigitContactHora headless=True seed=${SEED} \
@@ -18,5 +14,5 @@ train.algo=ProprioAdapt \
 train.ppo.priv_info=True train.ppo.proprio_adapt=True \
 train.ppo.output_name=LeftAllegroHandDigitContactHora/"${CACHE}" \
 checkpoint=outputs/LeftAllegroHandDigitContactHora/"${CACHE}"/stage1_nn/best.pth \
-${EXTRA_ARGS}
+"$@"
 

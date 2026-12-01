@@ -4,7 +4,7 @@
 # tactile image/depth/mask, an external RGB-D + object-mask camera, and robot/object pose
 # tracks -- see `scripts/dataset_collection/feelsight_writer.py` for the exact on-disk
 # layout and `scripts/dataset_collection/sensors.py` for how the DIGIT tactile sensors
-# (VisuoTactileSensor, attached to `assets/allegro/allegro_digit_left_elastomer.urdf`'s
+# (VisuoTactileSensor, attached to the selected DIGIT URDF's
 # `link_*_tip_elastomer` bodies -- see `scripts/tools/tacsl_sensor_demo.py` and
 # `inhand_rotation_env_cfg.py` in the sibling `inhand_rotation` repo, which this mirrors)
 # and the scene camera are bolted onto `AllegroHandHoraEnv`, which has neither by default.
@@ -55,7 +55,8 @@ DEFAULT_CAMERA_VIEWS = ("front", "front-left", "left", "back-left", "back", "bac
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--task", default="LeftAllegroHandDigitHora")
+    parser.add_argument("--task", default=None, help="Optional check against the saved training task")
+    parser.add_argument("--training_config", type=Path, help="Training snapshot; otherwise discover it beside the checkpoint or in its run directory")
     parser.add_argument(
         "--checkpoint",
         default=None,
@@ -125,7 +126,6 @@ def main():
     sys.path.insert(0, str(REPO_ROOT))  # so `import hora...` resolves regardless of cwd
     sys.path.insert(0, str(Path(__file__).resolve().parent))  # so `import dataset_collection...` resolves
 
-    import hydra
     import numpy as np
     import torch
     from PIL import Image
@@ -137,6 +137,7 @@ def main():
     from hora.utils.misc import set_seed
     from hora.utils.reformat import omegaconf_to_dict
 
+    from dataset_collection.config import load_collection_config, save_collection_config
     from dataset_collection.feelsight_writer import EpisodeWriter
     from dataset_collection.neuralfeels_export import NeuralFeelsCapture
     from dataset_collection.gt_sdf import trimesh_from_shape_cfg, write_gt_sdf
@@ -149,37 +150,14 @@ def main():
     set_seed(args_cli.seed)
 
     checkpoint_path = Path(
-        args_cli.checkpoint or REPO_ROOT / "outputs" / args_cli.task / "baseline/stage2_nn/best.pth"
+        args_cli.checkpoint or REPO_ROOT / "outputs" / (args_cli.task or "LeftAllegroHandDigitHora") / "baseline/stage2_nn/best.pth"
     ).resolve()
     if not checkpoint_path.is_file():
         raise SystemExit(f"stage2 checkpoint not found: {checkpoint_path}")
 
-    # ---- compose the same Hydra config train.py would build for `vis_s2.sh`'s stage-2
-    # test invocation, but through the compose API (no need for a hydra-clean argv here).
-    with hydra.initialize_config_dir(config_dir=str(REPO_ROOT / "configs"), version_base=None):
-        overrides = [
-            f"task={args_cli.task}",
-            f"headless={args_cli.headless}",
-            f"sim_device={args_cli.device}",
-            "test=True",
-            "train.algo=ProprioAdapt",
-            "train.ppo.priv_info=True",
-            "train.ppo.proprio_adapt=True",
-            "wandb.enabled=False",
-            "task.env.numEnvs=1",
-            "task.env.object.sampleProb=[1.0]",
-            "task.env.randomization.randomizeMass=False",
-            "task.env.randomization.randomizeCOM=False",
-            "task.env.randomization.randomizeFriction=False",
-            "task.env.randomization.randomizePDGains=False",
-            "task.env.randomization.randomizeScale=False",
-            "task.env.baseObjScale=0.8",
-            f"checkpoint={checkpoint_path}",
-        ]
-        if args_cli.object_name is not None:
-            overrides.append(f"task.env.object.type={args_cli.object_name}")
-        overrides.extend(extra_overrides)
-        cfg = hydra.compose(config_name="config", overrides=overrides)
+    cfg, training_config_path = load_collection_config(args_cli, checkpoint_path, 2, extra_overrides)
+    print(f"[collect] Training config: {training_config_path}")
+    print(f"[collect] Hand: {cfg.task.env.asset.handAsset}; grasp cache: {cfg.task.env.grasp_cache_name}")
 
     task_cfg_dict = omegaconf_to_dict(cfg.task)
 
@@ -242,7 +220,7 @@ def main():
     control_dt = raw_env.step_dt
     tactile_size = (args_cli.tactile_width, args_cli.tactile_height)
 
-    print(f"[collect] task={args_cli.task} object={object_name} control_dt={control_dt:.4f}s output={output_root}")
+    print(f"[collect] task={cfg.task.name} object={object_name} control_dt={control_dt:.4f}s output={output_root}")
 
     # No-contact tactile baseline is a fixed sensor property, not a per-episode one -- capture
     # it once here, before the *first* `env.reset()` ever samples a (contacting) grasp-cache
@@ -253,6 +231,7 @@ def main():
 
     for ep in range(args_cli.num_episodes):
         writer = EpisodeWriter(output_root, ep, camera_names=args_cli.camera_views, joint_names=capture.joint_names)
+        save_collection_config(writer.dir, cfg, training_config_path)
         obs_dict = env.reset()
 
         for step in range(args_cli.episode_steps):

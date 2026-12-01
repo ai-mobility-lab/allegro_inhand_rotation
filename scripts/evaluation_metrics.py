@@ -10,16 +10,19 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from hora.utils.rotation import validate_rotation_direction
+
 
 METRIC_NAMES = ("episode_length_steps", "episode_length_seconds", "rotations", "contact_mask_ratio")
 
 
-def signed_rotation_radians(previous, current) -> float:
-    """Shortest world-frame quaternion increment projected onto target axis -Z.
+def signed_rotation_radians(previous, current, rotation_direction: int = -1) -> float:
+    """Shortest world-frame quaternion increment projected onto the selected Z axis.
 
     Quaternions use wxyz. Summing increments unwraps multiple turns and avoids
     counting tilt as spin. Assumes less than pi radians between control samples.
     """
+    rotation_direction = validate_rotation_direction(rotation_direction)
     previous, current = (np.asarray(q, dtype=np.float64) for q in (previous, current))
     for q in (previous, current):
         if q.shape != (4,) or not np.isfinite(q).all() or np.linalg.norm(q) == 0:
@@ -34,8 +37,8 @@ def signed_rotation_radians(previous, current) -> float:
         w, v = -w, -v
     norm = float(np.linalg.norm(v))
     if norm < 1e-12:
-        return float(-2 * v[2])
-    return float(-v[2] * 2 * math.atan2(norm, w) / norm)
+        return float(rotation_direction * 2 * v[2])
+    return float(rotation_direction * v[2] * 2 * math.atan2(norm, w) / norm)
 
 
 def contact_mask(depth, nominal, mask_eps: float, size: tuple[int, int]) -> np.ndarray:
@@ -51,13 +54,15 @@ def contact_mask(depth, nominal, mask_eps: float, size: tuple[int, int]) -> np.n
 
 
 class EpisodeMetrics:
-    def __init__(self, control_dt: float, min_active_percent: float = 1.0):
+    def __init__(self, control_dt: float, min_active_percent: float = 1.0,
+                 rotation_direction: int = -1):
         if not math.isfinite(control_dt) or control_dt <= 0:
             raise ValueError("control_dt must be finite and positive")
         if not 0 <= min_active_percent <= 100:
             raise ValueError("min_active_percent must be between 0 and 100")
         self.control_dt = control_dt
         self.min_active_percent = min_active_percent
+        self.rotation_direction = validate_rotation_direction(rotation_direction)
         self.steps = 0
         self.angle = 0.0
         self.qualifying = 0
@@ -67,7 +72,7 @@ class EpisodeMetrics:
         masks = [np.asarray(mask) for mask in masks]
         if not masks or any(mask.ndim != 2 or mask.size == 0 for mask in masks):
             raise ValueError("Each step needs nonempty 2-D finger masks")
-        angle = signed_rotation_radians(previous_quat, current_quat)
+        angle = signed_rotation_radians(previous_quat, current_quat, self.rotation_direction)
         qualifying = 0
         for mask in masks:
             # Also accept saved uint8 masks using count_active_tactile_masks.py's
@@ -103,7 +108,7 @@ class ParallelEpisodeMetrics:
     """
 
     def __init__(self, num_envs: int, num_episodes: int, control_dt: float,
-                 min_active_percent: float = 1.0):
+                 min_active_percent: float = 1.0, rotation_direction: int = -1):
         if num_envs <= 0 or num_episodes <= 0:
             raise ValueError("num_envs and num_episodes must be positive")
         count, extra = divmod(num_episodes, num_envs)
@@ -111,7 +116,9 @@ class ParallelEpisodeMetrics:
         self.completed = [0] * num_envs
         self.control_dt = control_dt
         self.min_active_percent = min_active_percent
-        self.accumulators = [EpisodeMetrics(control_dt, min_active_percent) for _ in range(num_envs)]
+        self.rotation_direction = validate_rotation_direction(rotation_direction)
+        self.accumulators = [EpisodeMetrics(control_dt, min_active_percent, self.rotation_direction)
+                             for _ in range(num_envs)]
         self.episodes = []
 
     @property
@@ -128,7 +135,8 @@ class ParallelEpisodeMetrics:
             row.update(env_id=env_id, env_episode=self.completed[env_id])
             self.episodes.append(row)
             self.completed[env_id] += 1
-            self.accumulators[env_id] = EpisodeMetrics(self.control_dt, self.min_active_percent)
+            self.accumulators[env_id] = EpisodeMetrics(
+                self.control_dt, self.min_active_percent, self.rotation_direction)
 
 
 def save_report(output_dir: Path, episodes: list[dict], metadata: dict, status: str) -> dict:

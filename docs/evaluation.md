@@ -28,6 +28,17 @@ Missing or ambiguous snapshots produce an error rather than silently choosing
 different training settings. `--task` is optional; when provided it must match
 the snapshot's task.
 
+The hand URDF and grasp-cache name also come from that snapshot. DIGIT training
+supports `task.env.asset.handVariant=custom` (default) or `neuralfeels`, with
+separate caches for the two thumb-tip orientations. See the
+[hand selection and collection instructions](../scripts/dataset_collection/README.md#select-a-hand-for-grasp-generation-and-training).
+Evaluation needs no additional hand option: it prints the saved asset/cache and
+records them as `hand_asset` and `grasp_cache_name` in `summary.json` metadata.
+Existing `allegro_digit_left` caches belong to NeuralFeels. Custom hands use
+`allegro_digit_left_custom` caches; older custom-hand snapshots using the generic
+prefix are corrected in memory and require matching custom caches. Source
+snapshots and existing cache files are not modified.
+
 Network dimensions, reward settings, and object/grasp-cache settings come from
 that snapshot. Evaluation disables `randomizeMass`, `randomizeCOM`,
 `randomizeFriction`, `randomizePDGains`, and `randomizeScale`, matching dataset
@@ -44,6 +55,33 @@ For example,
 precedence over Hydra overrides. Four DIGIT cameras are rendered per environment,
 so memory grows with the environment count; start with a small count such as 4.
 `eval_s1.sh`/`eval_s2.sh` still run the original indefinite, camera-free playback.
+
+## Selecting the training rotation direction
+
+Set `env.reward.rotationDirection` in `configs/task/AllegroHandHora.yaml`, which
+the hand task variants inherit, or pass `task.env.reward.rotationDirection=1`
+as a training Hydra override. Allowed values are `-1` (clockwise about world −Z,
+the default) and `1` (counterclockwise about world +Z), viewed from above (+Z
+looking toward the origin). For example, in the training Python environment:
+
+```bash
+bash scripts/train_s1.sh 0 42 pear_ccw task.env.reward.rotationDirection=1
+bash scripts/train_s2.sh 0 42 pear_ccw task.env.reward.rotationDirection=1
+```
+
+Use the same direction for stage 2 as for its stage-1 teacher. The direction is
+saved in the training YAML snapshot. It controls the rotation reward and the
+direction-dependent contact/friction rewards; it is fixed for the run, not a
+policy input for switching direction at inference time. Train or fine-tune a
+policy for the selected direction.
+
+`evaluate_policy.py` reads this setting from the saved training snapshot and
+uses it for both environment rewards and signed rotation metrics. Old snapshots
+without the setting retain `-1`, regardless of the current repository YAML.
+The evaluator prints the selected target and records `rotation_direction` and
+`rotation_axis_world` in `summary.json` metadata. Explicit evaluation overrides
+(`-- ++task.env.reward.rotationDirection=1`) change the reward/measurement
+direction, but do not change the behavior learned by the checkpoint.
 
 `--num_episodes` is the **total across all environments**. Episodes are assigned
 evenly in advance, with any remainder assigned to the lowest environment IDs.
@@ -72,7 +110,7 @@ before IsaacLab auto-resets; the initial reset frame is excluded.
 | --- | --- |
 | `episode_length_steps` | Number of executed control steps, including the terminal step. |
 | `episode_length_seconds` | Control steps multiplied by the simulator's control timestep. |
-| `rotations` | Sum of successive object quaternion rotation increments projected onto world −Z, divided by 2π. Signed, fractional net turns in the task's rewarded direction; reverse motion subtracts. No reward clipping or integer rounding. |
+| `rotations` | Sum of successive object quaternion rotation increments projected onto the configured world Z direction (`rotationDirection`), divided by 2π. Signed, fractional net turns in the task's rewarded direction; reverse motion subtracts. No reward clipping or integer rounding. |
 | `contact_mask_ratio` | Number of finger mask images with **at least 1%** active pixels, divided by all finger mask images in that episode. A value of 0.25 means 25% of images qualify. |
 
 Each of the four finger images counts separately, so an N-step episode contains

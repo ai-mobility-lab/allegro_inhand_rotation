@@ -40,6 +40,8 @@ env:
     privInfoDim: 9
 
   reward:
+    # World Z: -1 clockwise, +1 counterclockwise, viewed from above (+Z).
+    rotationDirection: -1
     angvelClipMin: -0.5
     angvelClipMax: 0.5
     rotateRewardScale: 1.0

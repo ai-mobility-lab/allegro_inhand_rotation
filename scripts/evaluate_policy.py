@@ -17,6 +17,10 @@ import traceback
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from hora.utils.rotation import validate_rotation_direction
+from hora.utils.hand_asset import normalize_digit_hand_config, validate_digit_hand_config
 
 
 def build_arg_parser():
@@ -106,6 +110,12 @@ def load_evaluation_config(args, extra_overrides):
         "LeftAllegroHandDigitHora", "LeftAllegroHandDigitContactHora"
     ):
         raise ValueError("Evaluation requires a saved DIGIT task configuration")
+    # Use the training snapshot, never the current task YAML's direction.
+    # Older snapshots used hardcoded -Z. Persist that fallback in the effective config.
+    direction = validate_rotation_direction(cfg.task.env.reward.get("rotationDirection", -1))
+    OmegaConf.update(cfg, "task.env.reward.rotationDirection", direction, force_add=True)
+    normalize_digit_hand_config(cfg.task.env)
+    validate_digit_hand_config(cfg.task.env)
     runtime_settings = {
         "headless": args.headless, "sim_device": args.device, "rl_device": args.device,
         "seed": args.seed, "test": True, "wandb.enabled": False, "task.on_evaluation": True,
@@ -145,7 +155,6 @@ def run_evaluation(args, extra_overrides, simulation_app):
     import torch
     from omegaconf import OmegaConf
 
-    sys.path.insert(0, str(REPO_ROOT))
     from hora.algo.models.models import ActorCritic
     from hora.algo.models.running_mean_std import RunningMeanStd
     from hora.tasks.isaaclab.allegro_hand_hora_env import build_hora_env_cfg
@@ -156,6 +165,8 @@ def run_evaluation(args, extra_overrides, simulation_app):
     from evaluation_metrics import ParallelEpisodeMetrics, contact_mask, save_report
 
     cfg = load_evaluation_config(args, extra_overrides)
+    rotation_direction = cfg.task.env.reward.rotationDirection
+    rotation_axis = "+Z" if rotation_direction == 1 else "-Z"
     seed = set_seed(args.seed)
     task_cfg = omegaconf_to_dict(cfg.task)
     task_cfg["rl_device"] = str(cfg.rl_device)
@@ -167,6 +178,8 @@ def run_evaluation(args, extra_overrides, simulation_app):
     shutil.copyfile(args.training_config, output_dir / "config.yaml")
     (output_dir / "evaluation_config.yaml").write_text(OmegaConf.to_yaml(cfg, resolve=True))
     print(f"[eval] Training config: {args.training_config}", flush=True)
+    print(f"[eval] Hand: {cfg.task.env.asset.handAsset}; grasp cache: {cfg.task.env.grasp_cache_name}", flush=True)
+    print(f"[eval] Rotation target: world {rotation_axis} (rotationDirection={rotation_direction})", flush=True)
     metadata = {
         "checkpoint": str(args.checkpoint), "stage": args.stage, "task": cfg.task.name,
         "training_config": str(args.training_config), "overrides": list(extra_overrides),
@@ -177,7 +190,11 @@ def run_evaluation(args, extra_overrides, simulation_app):
         "min_active_percent": args.min_active_percent, "tactile_mask_eps_m": args.tactile_mask_eps,
         "mask_width": args.tactile_height, "mask_height": args.tactile_width,
         "digit_calib_dir": str(args.digit_calib_dir.resolve()),
-        "rotation_definition": "sum of shortest world-frame rotation increments projected onto -Z / (2*pi); signed fractional net turns",
+        "rotation_direction": rotation_direction,
+        "hand_asset": cfg.task.env.asset.handAsset,
+        "grasp_cache_name": cfg.task.env.grasp_cache_name,
+        "rotation_axis_world": [0, 0, rotation_direction],
+        "rotation_definition": f"sum of shortest world-frame rotation increments projected onto {rotation_axis} / (2*pi); signed fractional net turns",
         "contact_ratio_definition": "qualifying finger images / all finger images, including terminal step; summary mean weights episodes equally",
         "sampling": "one mask per finger per control step, before auto-reset; no initial reset frame",
     }
@@ -219,7 +236,8 @@ def run_evaluation(args, extra_overrides, simulation_app):
         metadata["control_dt_seconds"] = raw_env.step_dt
         metadata["fingers"] = list(raw_env.tactile_sensors)
         tracker = ParallelEpisodeMetrics(args.num_envs, args.num_episodes,
-                                         raw_env.step_dt, args.min_active_percent)
+                                         raw_env.step_dt, args.min_active_percent,
+                                         rotation_direction=rotation_direction)
         episodes = tracker.episodes
         metadata["episodes_per_env"] = tracker.quotas
         # The baseline never changes; copy it once rather than every control step.

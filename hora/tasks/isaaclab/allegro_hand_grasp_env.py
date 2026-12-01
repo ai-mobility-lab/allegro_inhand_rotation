@@ -70,7 +70,7 @@ FINGERTIP_LINK_NAMES = ["link_3_0_tip", "link_7_0_tip", "link_11_0_tip", "link_1
 #     0.298, -0.138, 0.150, 0.317,
 # ]
 # task: LeftAllegroHandDigitGrasp
-# hand: assets/allegro/allegro_digit_left_elastomer.urdf
+# hand: assets/allegro/allegro_digit_left_custom.urdf
 # object: ycb_016_pear, scale: 0.8
 # Angles in radians, in runtime articulation joint order.
 # CANONICAL_POSE = [

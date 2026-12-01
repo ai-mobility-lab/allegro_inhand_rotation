@@ -41,6 +41,8 @@ tensor_clamp = saturate
 
 from . import sim_cfg as hora_sim_cfg
 from .grasp_cache import load_grasp_cache_arrays, rollout_cache_scales
+from hora.utils.rotation import validate_rotation_direction
+from hora.utils.hand_asset import normalize_digit_hand_config, validate_digit_hand_config
 
 # repo root, e.g. ".../allegro_inhand_rotation/" -- this file lives at
 # hora/tasks/isaaclab/, three levels below the repo root.
@@ -292,6 +294,8 @@ def build_hora_env_cfg(config: dict, sim_device: str, graphics_device_id: int, h
     decimation = controller_cfg["controlFrequencyInv"]
     dt = sim_dict["dt"]
 
+    normalize_digit_hand_config(env_cfg)
+    validate_digit_hand_config(env_cfg)
     hand_asset_file = os.path.join(REPO_ROOT, env_cfg["asset"]["handAsset"])
     hand_spawn_kwargs = dict(
         asset_path=hand_asset_file,
@@ -527,6 +531,7 @@ class AllegroHandHoraEnv(DirectRLEnv):
         self.obs_buf_lag_history = torch.zeros((self.num_envs, 80, self.num_obs // 3), device=self.device, dtype=torch.float)
         self.at_reset_buf = torch.ones(self.num_envs, device=self.device, dtype=torch.long)
         self.rot_axis_buf = torch.zeros((self.num_envs, 3), device=self.device, dtype=torch.float)
+        self.rot_axis_buf[:, 2] = self.rotation_direction
         self.init_pose_buf = torch.zeros((self.num_envs, self.num_dofs), device=self.device, dtype=torch.float)
 
         self.saved_grasping_states = {
@@ -800,7 +805,6 @@ class AllegroHandHoraEnv(DirectRLEnv):
         return {"obs": obs, "policy": obs, "priv_info": self.priv_info_buf, "proprio_hist": self.proprio_hist_buf}
 
     def _get_rewards(self) -> torch.Tensor:
-        self.rot_axis_buf[:, -1] = -1
         pose_diff_penalty = ((self.allegro_hand_dof_pos - self.init_pose_buf) ** 2).sum(-1)
         torque_penalty = (self.torques**2).sum(-1)
         work_penalty = ((self.torques * self.dof_vel_finite_diff).sum(-1)) ** 2
@@ -922,6 +926,8 @@ class AllegroHandHoraEnv(DirectRLEnv):
         self.joint_noise_scale = rand_config["jointNoiseScale"]
 
     def _setup_reward_config(self, r_config):
+        # Snapshots predating this option were always trained about world -Z.
+        self.rotation_direction = validate_rotation_direction(r_config.get("rotationDirection", -1))
         self.angvel_clip_min = r_config["angvelClipMin"]
         self.angvel_clip_max = r_config["angvelClipMax"]
         self.rotate_reward_scale = r_config["rotateRewardScale"]
