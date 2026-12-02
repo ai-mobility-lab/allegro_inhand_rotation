@@ -2,8 +2,7 @@
 # CACHE can be some existing output folder, does not matter
 # numEnvs=20000, headless=True, episodeLen=50 to save time
 # see the object, check whether it's simple tennis ball or fancy balls
-# pipeline need to be cpu to get the pairwise contact
-# no custom PD because bug in CPU mode
+# IsaacLab ContactSensor supports GPU physics; no CPU pipeline override is needed.
 # mass should be about 50g
 # Usage: ./gen_grasp.sh GPU_NUMBER [Hydra overrides...]
 # Example: bash scripts/gen_grasp.sh 0 task.env.asset.handVariant=neuralfeels

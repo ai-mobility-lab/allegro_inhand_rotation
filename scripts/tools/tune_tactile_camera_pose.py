@@ -178,7 +178,7 @@ def main():
     task_cfg_dict = omegaconf_to_dict(cfg.task)
 
     digit_render_cfg = build_digit_render_cfg(args_cli.digit_calib_dir)
-    env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, cfg.graphics_device_id, headless=False)
+    env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, headless=False)
 
     raw_env = DatasetAllegroHandHoraEnv(
         env_cfg, render_mode="human", digit_render_cfg=digit_render_cfg, scene_camera_cfgs=None,

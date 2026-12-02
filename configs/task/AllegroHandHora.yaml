@@ -1,6 +1,5 @@
 # used to create the object
 name: AllegroHandHora
-physics_engine: ${..physics_engine}
 on_evaluation: False
 
 env:
@@ -10,15 +9,12 @@ env:
   numActions: 16
   envSpacing: 0.25
 
-  episodeLength: 600
+  episodeLength: 400
   enableDebugVis: True
-  enableDebugPlots: False
-  enableActionRecording: False
-  aggregateMode: 1
 
   controller:
     torque_control: True
-    controlFrequencyInv: 6  # 20Hz
+    controlFrequencyInv: 6  # IsaacLab decimation: 6 physics steps per action (20 Hz)
     pgain: 3
     dgain: 0.1
 
@@ -93,26 +89,26 @@ env:
   asset:
     handAsset: 'assets/allegro/allegro_hora.urdf'
 
-  # set to True if you use camera sensors in the environment
-  enableCameraSensors: False
-
+# Converted by hora/tasks/isaaclab/sim_cfg.py; see docs/isaaclab_config_compatibility.md.
 sim:
   dt: 0.0083333 # 120 Hz
-  substeps: 1
-  up_axis: 'z'
-  use_gpu_pipeline: ${eq:${...pipeline},'gpu'}
   gravity: [0.0, 0.0, -9.81]
+  # Scene-wide IsaacLab PhysxCfg settings.
   physx:
-    num_threads: ${....num_threads}
-    solver_type: ${....solver_type}
-    use_gpu: ${contains:'cuda',${....sim_device}} # set False to run on CPU
-    num_position_iterations: 8
-    num_velocity_iterations: 0
-    max_gpu_contact_pairs: 8388608 # 8*1024*1024
-    num_subscenes: ${....num_subscenes}
+    solver_type: 1 # 0: PGS, 1: TGS
+    bounce_threshold_velocity: 0.2
+    # Capacities are counts, not bytes, shared by all environments.
+    gpu_max_rigid_contact_count: 8388608 # 2**23; IsaacLab default
+    gpu_max_rigid_patch_count: 2097152 # 2**21; headroom for large DIGIT batches
+  # ArticulationRootPropertiesCfg applied to the hand.
+  articulation_props:
+    enabled_self_collisions: True
+    solver_position_iteration_count: 8
+    solver_velocity_iteration_count: 0
+  # CollisionPropertiesCfg applied to the hand and object.
+  collision_props:
     contact_offset: 0.002
     rest_offset: 0.0
-    bounce_threshold_velocity: 0.2
+  # RigidBodyPropertiesCfg applied to the hand and object.
+  rigid_props:
     max_depenetration_velocity: 1000.0
-    default_buffer_size_multiplier: 5.0
-    contact_collection: 2 # 0: CC_NEVER (don't collect contact info), 1: CC_LAST_SUBSTEP (collect only contacts on last substep), 2: CC_ALL_SUBSTEPS (default - all contacts)

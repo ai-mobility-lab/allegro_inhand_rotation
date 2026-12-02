@@ -96,7 +96,7 @@ def main():
         if args.scale is not None:
             settings["baseObjScale"] = args.scale
 
-        env_cfg = build_hora_env_cfg(task_config, args.device, cfg.graphics_device_id, headless=False)
+        env_cfg = build_hora_env_cfg(task_config, args.device, headless=False)
         env = AllegroHandGraspEnv(env_cfg, render_mode="human")
         # DirectRLEnv construction initializes the simulation. Do not call env.reset()
         # or env.step(): those sample noisy poses and run the grasp-cache machinery.

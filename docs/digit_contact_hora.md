@@ -38,6 +38,13 @@ The existing rotation reward and penalties receive these additional terms:
 + fingertipFrictionRewardScale * sum(friction_magnitude_i)
 ```
 
+An object fall also adds `env.reward.fallPenaltyScale` once on the terminal
+step, when the object's local z position is below `env.reset_height_threshold`.
+The default is `-1.0`; use a more negative value for a stronger penalty or `0.0`
+to disable it. Timeouts alone do not incur this penalty. The batch mean is
+logged as `fall_penalty`. Override it when training with, for example,
+`task.env.reward.fallPenaltyScale=-5.0`.
+
 Each pad contributes a continuous contact score from 0 to 1. The score rises
 linearly with filtered normal force magnitude and saturates at
 `env.contact.forceMax` (0.5 N by default, must be positive). For example, 0.25 N
@@ -117,3 +124,111 @@ bash scripts/train_s2.sh 0 42 friction_run \
   train.ppo.output_name=LeftAllegroHandDigitContactHora/friction_run \
   checkpoint=outputs/LeftAllegroHandDigitContactHora/friction_run/stage1_nn/best.pth
 ```
+
+### PhysX patch buffer overflow with large environment batches
+
+`Patch buffer overflow detected` means the scene's fixed contact-patch capacity
+was exceeded, even if GPU memory is still available. IsaacLab documents this
+stream as allocated in pinned host memory. The shared task config now sets
+`sim.physx.gpu_max_rigid_patch_count=2097152` (2**21), above IsaacLab's default
+163840 (5 * 2**15), and passes it through to `PhysxCfg`. This provides headroom
+over the observed requirement of about 333000 patches; the peak still depends
+on environment count, collision geometry, and poses reached during training.
+`gpu_max_rigid_contact_count` stays at IsaacLab's default 8388608 (2**23).
+
+Restart training to apply the new scene capacity. Keep the same environment
+count; if a later run reports a higher requirement, increase the patch count
+with a Hydra override, for example:
+
+```bash
+bash scripts/train_s1.sh 0 42 large_batch \
+  task.env.numEnvs=40960 \
+  task.sim.physx.gpu_max_rigid_patch_count=4194304
+```
+
+These values are counts, not bytes. The legacy IsaacGym settings
+`max_gpu_contact_pairs` and `default_buffer_size_multiplier` have been removed.
+Old saved configs must be migrated before loading; see the
+[configuration compatibility note](isaaclab_config_compatibility.md).
+The sensor's `max_contact_data_count_per_prim` is a separate
+capacity and does not fix this scene-level overflow. Check the full training
+run for further overflow messages: PhysX can discard overflowing contacts,
+which can affect simulation and training results.
+
+References: [IsaacLab PhysxCfg](https://isaac-sim.github.io/IsaacLab/v2.1.0/source/api/lab/isaaclab.sim.html#isaaclab.sim.PhysxCfg)
+and [PhysX GPU memory](https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/docs/GPURigidBodies.html#gpu-memory).
+
+### PhysX 64K material limit and independent tactile readings
+
+The old DIGIT spawner created four compliant material prims inside every hand.
+At 40960 environments, that alone requested 163840 materials and exceeded
+PhysX's 64K material limit. Free GPU memory does not increase this limit.
+The spawner now binds a shared material under `/World/PhysicsMaterials`, outside
+the cloned environment subtree. Different compliance settings use different
+material paths.
+
+With friction randomization enabled, a `prestartup` event builds a fixed pool
+of 64 rigid and 64 compliant hand materials. Each hand body independently
+selects a friction pair, including across environments. All collision shapes
+on that body use the selected pair; the former tensor event sampled per shape.
+The pool preserves stiffness 100 and damping 10 for the DIGIT pads. Object
+friction still uses IsaacLab's startup material randomizer with 64 buckets.
+The number of authored hand materials stays bounded as environment count grows.
+
+This also fixes a separate compliance bug: the previous tensor randomizer
+overwrote the material's restitution slot with zero, disabling compliance.
+Preserving its negative stiffness encoding was insufficient: a vertical drop
+test showed that the tensor setter also lost damping when replacing materials.
+Creating the complete materials in USD before simulation avoids both problems.
+**Compatibility:** old checkpoints still load, but restored compliant contact
+changes the dynamics compared with runs that randomized the pads into rigid
+materials. Restart the process to apply these changes.
+
+Material sharing does not share geometry, camera poses, tactile images, or
+contact sensor buffers. The scene keeps `replicate_physics=False`. The original
+`make_uninstanceable` step on pad colliders remains: without it, the URDF
+importer's instanceable collision geometry prevents the initial material
+binding from reaching the mesh. That binding issue is separate from sharing a
+material's physical properties across environments.
+
+The regression tool uses the production hand, material events, contact sensors,
+and dataset TacSL camera rig. A kinematic sphere touches each of the four pads
+in environment 0, then environment 1, while environment 2 remains untouched.
+It asserts that contact force, tactile depth, and tactile RGB respond only in
+the touched environment. Run both with and without friction randomization:
+
+```bash
+conda activate env_isaaclab
+CUDA_VISIBLE_DEVICES=0 python scripts/tools/check_shared_digit_material.py \
+  --headless --device cuda:0 --enable_cameras
+CUDA_VISIBLE_DEVICES=0 python scripts/tools/check_shared_digit_material.py \
+  --headless --device cuda:0 --enable_cameras --no-friction-randomization \
+  --output outputs/shared_digit_material_check_no_randomization
+
+# Larger physics-only check and a separate damping-preservation drop test:
+CUDA_VISIBLE_DEVICES=0 python scripts/tools/check_shared_digit_material.py \
+  --headless --device cuda:0 --num_envs 128 \
+  --output outputs/shared_digit_material_check_128
+CUDA_VISIBLE_DEVICES=0 python scripts/tools/check_shared_digit_material.py \
+  --headless --device cuda:0 --damping-only
+```
+
+Select the physical GPU with `CUDA_VISIBLE_DEVICES` and keep the logical device
+at `cuda:0` for the camera/Fabric path. Reports and tactile PNGs are written to
+the selected output directory. These checks validate isolation and material
+allocation; they do not replace a full-duration 40960-environment training run.
+
+Verified on 2026-12-02 with IsaacLab 2.3.2 / Isaac Sim 5.1:
+
+- Three environments: all eight contact swaps passed for RGB, depth, and force,
+  both with and without friction randomization. Untouched RGB images did not
+  change; maximum untouched depth change was approximately 0.24 micrometers.
+- 128 environments: all eight physics contact swaps passed; 512 pad colliders
+  referenced the fixed material pool. Both the 3- and 128-environment randomized
+  scenes contained 131 authored physics material prims (including defaults and
+  the shared base material). This counts USD prims, not internal PhysX materials
+  created by the object randomizer.
+- Damping drop test: randomized and unchanged pads produced identical ball
+  height trajectories over 350 physics steps.
+- Normal contact training environment with the YCB pear: 64 environments ran
+  64 control steps with finite observations, rewards, and contact forces.

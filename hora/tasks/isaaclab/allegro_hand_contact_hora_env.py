@@ -23,6 +23,9 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         self.friction_force_max = float(env_cfg["contact"]["frictionForceMax"])
         self.friction_reward_scale = float(env_cfg["reward"]["fingertipFrictionRewardScale"])
         self.grasp_quality_reward_scale = float(env_cfg["reward"].get("graspQualityRewardScale", 0.0))
+        self.fall_penalty_scale = float(env_cfg["reward"].get("fallPenaltyScale", 0.0))
+        if not math.isfinite(self.fall_penalty_scale) or self.fall_penalty_scale > 0:
+            raise ValueError("fallPenaltyScale must be finite/non-positive")
         gq_cfg = env_cfg.get("graspQuality", {})
         self.grasp_quality_epsilon = float(gq_cfg.get("epsilon", 1e-4))
         self.grasp_quality_reward_max = float(gq_cfg.get("rewardMax", 0.5))
@@ -79,6 +82,8 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         # uses these contact features only for its privileged teacher's adaptation target.
         # Saved policies use object-only (9), normal-force (21), or normal plus
         # friction (25) features. Populate only the configured observation fields.
+        if self.priv_info_buf.shape[1] == 13:
+            self.priv_info_buf[:, 9:13] = self._fingertip_object_friction_forces().norm(dim=-1)
         if self.priv_info_buf.shape[1] >= 21:
             self.priv_info_buf[:, 9:21] = self._fingertip_object_forces().flatten(start_dim=1)
         if self.priv_info_buf.shape[1] >= 25:
@@ -119,6 +124,11 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         reward = reward + contact_reward + friction_reward
         if self.grasp_quality_reward_scale > 0:
             reward = reward + self._grasp_quality_reward()
+        # Match the base environment's fall termination; timeouts alone incur no penalty.
+        fell = self.object_pos[:, -1] < self.reset_z_threshold
+        fall_penalty = self.fall_penalty_scale * fell.to(dtype=reward.dtype)
+        self.extras["fall_penalty"] = fall_penalty.mean()
+        reward = reward + fall_penalty
         return reward
 
     def _grasp_quality_reward(self):
