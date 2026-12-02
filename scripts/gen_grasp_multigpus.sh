@@ -44,7 +44,7 @@ run_gpu_worker() {
         echo "[GPU ${GPU}] Starting SCALE ${SCALE}..."
 
         CUDA_VISIBLE_DEVICES=${GPU} \
-        python gen_grasp.py task=LeftAllegroHandGrasp headless=True pipeline=cpu \
+        python gen_grasp.py task=LeftAllegroHandGrasp headless=True sim_device=cpu \
         task.env.numEnvs=20000 test=True \
         task.env.controller.controlFrequencyInv=8 task.env.episodeLength=50 \
         task.env.controller.torque_control=False task.env.genGrasps=True task.env.baseObjScale="${SCALE}" \

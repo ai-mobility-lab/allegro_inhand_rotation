@@ -2,6 +2,8 @@
 
 [한국어](README.md) | [English](README.es.md)
 
+[IsaacGym → IsaacLab 설정 호환성 및 마이그레이션](docs/isaaclab_config_compatibility.md)
+
 :rocket: 엄지 손가락 tactile sensor 방향 변경 (2026-11-30)  
 :rocket: initial grasp 생성을 위한 canonical pose 수정 (2026-11-30)  
 :rocket: grasp qaultiy 기반 보상 항 추가 (2026-11-20)  

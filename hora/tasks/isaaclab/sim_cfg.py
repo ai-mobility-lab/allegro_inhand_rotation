@@ -5,10 +5,9 @@
 # Licensed under The MIT License [see LICENSE for details]
 # --------------------------------------------------------
 # Modified by Wonik Robotics (2025)
-# Translates the repo's IsaacGym-flavored `sim` config dict (configs/task/*.yaml,
-# the `sim:` block) into the IsaacLab configclasses that carry the equivalent
-# settings. Every helper here takes that `sim` sub-dict directly (not the full
-# hydra config), since it's the only part these translations need.
+# Builds IsaacLab configclasses from the repo's `sim` config dict. Per-asset
+# blocks use IsaacLab property names and require the current config schema.
+# See docs/isaaclab_config_compatibility.md. Helpers take the `sim` sub-dict.
 # --------------------------------------------------------
 
 import torch
@@ -17,6 +16,70 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 import isaaclab.sim as sim_utils
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.math import sample_uniform
+
+
+def randomize_hand_friction_usd(
+    env, env_ids, friction_range: tuple[float, float], num_buckets: int
+):
+    """Assign a bounded material pool before physics starts, preserving gel damping.
+
+    The tensor material setter exposes only friction/restitution and loses
+    compliant damping when it creates replacement materials. Bind USD materials
+    instead. Each hand body independently selects one friction pair; compliant
+    and rigid bodies use separate variants of the same 64 pairs. Strong body
+    bindings also reach instanceable collision geometry without duplicating it.
+    """
+    from pxr import Usd, UsdPhysics, UsdShade
+
+    if env.cfg.scene.replicate_physics:
+        raise ValueError("Per-environment USD hand friction requires replicate_physics=False")
+    stage = env.sim.stage
+    source_path = f"{env.scene.env_prim_paths[0]}/Robot"
+    source = stage.GetPrimAtPath(source_path)
+    bodies = []
+    for body in Usd.PrimRange(source):
+        if not body.HasAPI(UsdPhysics.RigidBodyAPI):
+            continue
+        colliders = [p for p in Usd.PrimRange(body, Usd.TraverseInstanceProxies())
+                     if p.HasAPI(UsdPhysics.CollisionAPI)]
+        if not colliders:
+            continue
+        settings = set()
+        for collider in colliders:
+            material, _ = UsdShade.MaterialBindingAPI(collider).ComputeBoundMaterial("physics")
+            stiff = damp = 0.0
+            if material:
+                stiff = material.GetPrim().GetAttribute("physxMaterial:compliantContactStiffness").Get() or 0.0
+                damp = material.GetPrim().GetAttribute("physxMaterial:compliantContactDamping").Get() or 0.0
+            settings.add((stiff, damp))
+        if len(settings) != 1:
+            raise ValueError(f"Mixed compliance within hand body: {body.GetPath()}")
+        bodies.append((str(body.GetPath())[len(source_path):], settings.pop()))
+
+    buckets = sample_uniform(*friction_range, (num_buckets, 2), device="cpu").tolist()
+    pools = {}
+    for family, (stiff, damp) in enumerate(sorted({settings for _, settings in bodies})):
+        pool = []
+        for bucket, (static, dynamic) in enumerate(buckets):
+            path = f"/World/PhysicsMaterials/HoraHandFriction_{family}_{bucket}"
+            cfg = sim_utils.RigidBodyMaterialCfg(
+                static_friction=static, dynamic_friction=dynamic,
+                compliant_contact_stiffness=stiff, compliant_contact_damping=damp,
+            )
+            cfg.func(path, cfg)
+            pool.append(UsdShade.Material(stage.GetPrimAtPath(path)))
+        pools[(stiff, damp)] = pool
+
+    ids = range(env.scene.num_envs) if env_ids is None else env_ids.tolist()
+    choices = torch.randint(num_buckets, (len(ids), len(bodies))).tolist()
+    for row, env_id in enumerate(ids):
+        for column, (suffix, settings) in enumerate(bodies):
+            body = stage.GetPrimAtPath(f"{env.scene.env_prim_paths[env_id]}/Robot{suffix}")
+            UsdShade.MaterialBindingAPI.Apply(body).Bind(
+                pools[settings][choices[row][column]],
+                bindingStrength=UsdShade.Tokens.strongerThanDescendants,
+                materialPurpose="physics",
+            )
 
 
 def randomize_rigid_object_com(env, env_ids: torch.Tensor | None, com_range: dict, asset_cfg: SceneEntityCfg):
@@ -68,50 +131,45 @@ def to_plain_container(obj):
 def build_simulation_cfg(sim_dict: dict, sim_device: str) -> sim_utils.SimulationCfg:
     """Build the top-level `SimulationCfg` from `config["sim"]`.
 
-    Only the knobs that map onto IsaacLab's *scene-wide* PhysX settings live here.
-    Per-asset knobs (solver iteration counts, contact/rest offset, max depenetration
-    velocity) are handled by `build_articulation_root_props`/`build_rigid_body_props`/
-    `build_collision_props` below and applied on the hand/object spawn configs instead,
-    since IsaacLab moved those from being sim-wide defaults to per-asset properties.
-
-    IsaacGym-only knobs with no IsaacLab equivalent (`num_threads`, `num_subscenes`,
-    `contact_collection`, `max_gpu_contact_pairs`, `default_buffer_size_multiplier`)
-    are intentionally dropped rather than mapped. GPU vs. CPU pipeline is controlled
-    by IsaacLab through `sim.device` rather than a separate `use_gpu_pipeline` flag.
+    Only scene-wide settings live in `physx`; asset properties are built below.
+    `sim_device` selects CPU/GPU physics. All mapped fields must be present in
+    the current schema; older saved configs must be migrated before loading.
     """
-    physx_cfg = sim_dict.get("physx", {})
+    physx_cfg = sim_dict["physx"]
     return sim_utils.SimulationCfg(
-        device=sim_device if sim_dict["use_gpu_pipeline"] else "cpu",
+        device=sim_device,
         dt=sim_dict["dt"],
         gravity=tuple(sim_dict["gravity"]),
         physx=sim_utils.PhysxCfg(
-            solver_type=physx_cfg.get("solver_type", 1),
-            bounce_threshold_velocity=physx_cfg.get("bounce_threshold_velocity", 0.2),
+            solver_type=physx_cfg["solver_type"],
+            bounce_threshold_velocity=physx_cfg["bounce_threshold_velocity"],
+            gpu_max_rigid_contact_count=physx_cfg["gpu_max_rigid_contact_count"],
+            gpu_max_rigid_patch_count=physx_cfg["gpu_max_rigid_patch_count"],
         ),
     )
 
 
 def build_articulation_root_props(sim_dict: dict) -> sim_utils.ArticulationRootPropertiesCfg:
-    """Solver iteration counts: sim-wide in IsaacGym, per-articulation in IsaacLab."""
-    physx_cfg = sim_dict.get("physx", {})
+    """Build hand articulation properties from the current schema."""
+    props = sim_dict["articulation_props"]
     return sim_utils.ArticulationRootPropertiesCfg(
-        enabled_self_collisions=True,
-        solver_position_iteration_count=physx_cfg.get("num_position_iterations", 8),
-        solver_velocity_iteration_count=physx_cfg.get("num_velocity_iterations", 0),
+        enabled_self_collisions=props["enabled_self_collisions"],
+        solver_position_iteration_count=props["solver_position_iteration_count"],
+        solver_velocity_iteration_count=props["solver_velocity_iteration_count"],
     )
 
 
 def build_collision_props(sim_dict: dict) -> sim_utils.CollisionPropertiesCfg:
-    physx_cfg = sim_dict.get("physx", {})
+    props = sim_dict["collision_props"]
     return sim_utils.CollisionPropertiesCfg(
-        contact_offset=physx_cfg.get("contact_offset", 0.002),
-        rest_offset=physx_cfg.get("rest_offset", 0.0),
+        contact_offset=props["contact_offset"],
+        rest_offset=props["rest_offset"],
     )
 
 
 def build_rigid_body_props(sim_dict: dict, disable_gravity: bool) -> sim_utils.RigidBodyPropertiesCfg:
-    physx_cfg = sim_dict.get("physx", {})
+    props = sim_dict["rigid_props"]
     return sim_utils.RigidBodyPropertiesCfg(
         disable_gravity=disable_gravity,
-        max_depenetration_velocity=physx_cfg.get("max_depenetration_velocity", 1000.0),
+        max_depenetration_velocity=props["max_depenetration_velocity"],
     )

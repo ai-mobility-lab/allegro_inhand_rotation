@@ -158,7 +158,7 @@ def main():
         cfg = hydra.compose(config_name="config", overrides=overrides)
 
     task_cfg_dict = omegaconf_to_dict(cfg.task)
-    hora_env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, cfg.graphics_device_id, cfg.headless)
+    hora_env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, headless=cfg.headless)
     robot_cfg = hora_env_cfg.robot_cfg
     print(f"[INFO]: task={args_cli.task} hand_asset={task_cfg_dict['env']['asset']['handAsset']}")
 

@@ -10,6 +10,7 @@
 # reset logic) is a direct port; only the simulator API underneath changed.
 # --------------------------------------------------------
 
+import hashlib
 import os
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -146,11 +147,19 @@ def _spawn_urdf_with_compliant_contact_material(
         material_kwargs["compliant_contact_damping"] = damp
     material_cfg = RigidBodyMaterialCfg(**material_kwargs)
 
+    # Keep the material outside the cloned Robot subtree. Four material prims
+    # per hand exhaust PhysX's 64K material table at large environment counts.
+    # Only the physical coefficients are shared: geometry, camera poses, and
+    # tactile/contact buffers remain per environment. Key by compliance settings
+    # so separately configured hands in one stage do not overwrite each other.
+    material_key = hashlib.sha256(repr(sorted(material_kwargs.items())).encode()).hexdigest()[:16]
+    material_path = f"/World/PhysicsMaterials/HoraDigitCompliant_{material_key}"
+    if not prim.GetStage().GetPrimAtPath(material_path).IsValid():
+        material_cfg.func(material_path, material_cfg)
+
     for path in prim_paths:
         rigid_body_prim_path = path if path.startswith("/") else f"{prim_path}/{path}"
         make_uninstanceable(rigid_body_prim_path)
-        material_path = f"{rigid_body_prim_path}/compliant_material"
-        material_cfg.func(material_path, material_cfg)
         bind_physics_material(rigid_body_prim_path, material_path)
 
     return prim
@@ -284,7 +293,10 @@ class AllegroHandHoraEnvCfg(DirectRLEnvCfg):
     hora_sim_dict: dict = None
 
 
-def build_hora_env_cfg(config: dict, sim_device: str, graphics_device_id: int, headless: bool) -> AllegroHandHoraEnvCfg:
+def build_hora_env_cfg(
+    config: dict, sim_device: str, headless: bool = True
+) -> AllegroHandHoraEnvCfg:
+    # AppLauncher owns rendering; headless does not change the physics config.
     # strip any leftover OmegaConf `ListConfig`/`DictConfig` nodes before this dict gets
     # attached to `AllegroHandHoraEnvCfg` -- see `to_plain_container`'s docstring.
     config = hora_sim_cfg.to_plain_container(config)
@@ -427,13 +439,10 @@ def _build_event_cfg(rand_cfg: dict) -> EventCfg:
             },
         )
         events.hand_friction = EventTerm(
-            func=mdp.randomize_rigid_body_material,
-            mode="startup",
+            func=hora_sim_cfg.randomize_hand_friction_usd,
+            mode="prestartup",
             params={
-                "asset_cfg": _ROBOT_ASSET_CFG,
-                "static_friction_range": friction_range,
-                "dynamic_friction_range": friction_range,
-                "restitution_range": (0.0, 0.0),
+                "friction_range": friction_range,
                 "num_buckets": 64,
             },
         )

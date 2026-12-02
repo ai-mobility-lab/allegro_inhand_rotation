@@ -1,6 +1,6 @@
 #!/bin/bash
 CACHE=$1
-python train.py task=LeftAllegroHandDigitHora headless=False pipeline=gpu \
+python train.py task=LeftAllegroHandDigitHora headless=False \
 task.env.numEnvs=64 test=True \
 task.env.randomization.randomizeMass=False \
 task.env.randomization.randomizeCOM=False \

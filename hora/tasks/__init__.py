@@ -4,20 +4,20 @@ from hora.tasks.isaaclab.allegro_hand_hora_env import AllegroHandHoraEnv, build_
 from hora.tasks.isaaclab.wrapper import HoraDirectEnvWrapper
 
 
-def AllegroHandHora(config, sim_device, graphics_device_id, headless):
-    cfg = build_hora_env_cfg(config, sim_device, graphics_device_id, headless)
+def AllegroHandHora(config, sim_device, headless=True):
+    cfg = build_hora_env_cfg(config, sim_device, headless=headless)
     env = AllegroHandHoraEnv(cfg, render_mode=None if headless else "human")
     return HoraDirectEnvWrapper(env, config)
 
 
-def AllegroHandContactHora(config, sim_device, graphics_device_id, headless):
-    cfg = build_hora_env_cfg(config, sim_device, graphics_device_id, headless)
+def AllegroHandContactHora(config, sim_device, headless=True):
+    cfg = build_hora_env_cfg(config, sim_device, headless=headless)
     env = AllegroHandContactHoraEnv(cfg, render_mode=None if headless else "human")
     return HoraDirectEnvWrapper(env, config)
 
 
-def AllegroHandGrasp(config, sim_device, graphics_device_id, headless):
-    cfg = build_hora_env_cfg(config, sim_device, graphics_device_id, headless)
+def AllegroHandGrasp(config, sim_device, headless=True):
+    cfg = build_hora_env_cfg(config, sim_device, headless=headless)
     env = AllegroHandGraspEnv(cfg, render_mode=None if headless else "human")
     return HoraDirectEnvWrapper(env, config)
 

@@ -133,7 +133,6 @@ def main(config: DictConfig):
     env = isaaclab_task_map[config.task_name](
         config=omegaconf_to_dict(config.task),
         sim_device=config.sim_device,
-        graphics_device_id=config.graphics_device_id,
         headless=config.headless,
     )
 

@@ -170,7 +170,7 @@ def main():
         height=args_cli.scene_cam_height,
     )
 
-    env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, cfg.graphics_device_id, cfg.headless)
+    env_cfg = build_hora_env_cfg(task_cfg_dict, cfg.sim_device, headless=cfg.headless)
     # tag the hand so the scene segmentation can tell it apart from the (otherwise
     # unlabeled) background -- mirrors DatasetAllegroHandHoraEnv._build_object_cfg's own
     # ("class", "object") tag on the manipulated object.

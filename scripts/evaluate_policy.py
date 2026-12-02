@@ -170,7 +170,7 @@ def run_evaluation(args, extra_overrides, simulation_app):
     seed = set_seed(args.seed)
     task_cfg = omegaconf_to_dict(cfg.task)
     task_cfg["rl_device"] = str(cfg.rl_device)
-    env_cfg = build_hora_env_cfg(task_cfg, cfg.sim_device, cfg.graphics_device_id, cfg.headless)
+    env_cfg = build_hora_env_cfg(task_cfg, cfg.sim_device, headless=cfg.headless)
     env_cfg.sim.render_interval = 1
     env_cfg.seed = seed
     output_dir = args.output_dir

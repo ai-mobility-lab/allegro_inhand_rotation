@@ -1,6 +1,6 @@
 #!/bin/bash
 CACHE=$1
-python train.py task=LeftAllegroHandDigitContactHora headless=False pipeline=gpu \
+python train.py task=LeftAllegroHandDigitContactHora headless=False \
 task.env.numEnvs=2 test=True \
 train.algo=PPO \
 task.env.randomization.randomizeMass=False \

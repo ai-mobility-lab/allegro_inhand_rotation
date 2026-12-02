@@ -8,7 +8,7 @@ shift 3
 
 CUDA_VISIBLE_DEVICES=${GPUS} \
 python train.py task=LeftAllegroHandDigitContactHora headless=True seed=${SEED} \
-task.env.numEnvs=4096 \
+task.env.numEnvs=40960 \
 task.env.forceScale=2 task.env.randomForceProbScalar=0.25 \
 train.algo=PPO \
 train.ppo.priv_info=True train.ppo.proprio_adapt=False \
