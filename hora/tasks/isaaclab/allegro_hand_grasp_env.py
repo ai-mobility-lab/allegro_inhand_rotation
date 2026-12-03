@@ -51,63 +51,24 @@ FINGERTIP_LINK_NAMES = ["link_3_0_tip", "link_7_0_tip", "link_11_0_tip", "link_1
 #     "middle": [8, 9, 10, 11],
 #     "ring": [12, 13, 14, 15]
 # }
-## MODIFIED (IsaacLab implementation) ##
-# ['joint_0_0', 'joint_12_0', 'joint_4_0', 'joint_8_0', 
-#  'joint_1_0', 'joint_13_0', 'joint_5_0', 'joint_9_0', 
-#  'joint_2_0', 'joint_14_0', 'joint_6_0', 'joint_10_0', 
-#  'joint_3_0', 'joint_15_0', 'joint_7_0', 'joint_11_0']
-
 # CANONICAL_POSE = [
 #     0.082, 1.244, 0.265, 0.298,
 #     1.104, 1.163, 0.953, -0.138,
 #     0.005, 1.096, 0.080, 0.150,
 #     0.029, 1.337, 0.285, 0.317,
 # ]
-# CANONICAL_POSE = [
-#     0.082, 1.104, 0.005, 0.029,
-#     1.244, 1.163, 1.096, 1.337,
-#     0.265, 0.953, 0.080, 0.285,
-#     0.298, -0.138, 0.150, 0.317,
-# ]
-# task: LeftAllegroHandDigitGrasp
-# hand: assets/allegro/allegro_digit_left_custom.urdf
-# object: ycb_016_pear, scale: 0.8
-# Angles in radians, in runtime articulation joint order.
-# CANONICAL_POSE = [
-#     0.082000,  # joint_0_0
-#     1.396000,  # joint_12_0
-#     0.005000,  # joint_4_0
-#     0.029000,  # joint_8_0
-#     1.244000,  # joint_1_0
-#     1.163000,  # joint_13_0
-#     1.096000,  # joint_5_0
-#     1.337000,  # joint_9_0
-#     0.265000,  # joint_2_0
-#     0.602000,  # joint_14_0
-#     0.080000,  # joint_6_0
-#     0.285000,  # joint_10_0
-#     0.298000,  # joint_3_0
-#     -0.162000,  # joint_15_0
-#     0.150000,  # joint_7_0
-#     0.317000,  # joint_11_0
-# ]
+
+## MODIFIED (IsaacLab implementation) ##
+# ['joint_0_0', 'joint_12_0', 'joint_4_0', 'joint_8_0', 
+#  'joint_1_0', 'joint_13_0', 'joint_5_0', 'joint_9_0', 
+#  'joint_2_0', 'joint_14_0', 'joint_6_0', 'joint_10_0', 
+#  'joint_3_0', 'joint_15_0', 'joint_7_0', 'joint_11_0']
+
 CANONICAL_POSE = [
-    0.082000,  # joint_0_0
-    1.396000,  # joint_12_0
-    0.005000,  # joint_4_0
-    0.029000,  # joint_8_0
-    1.244000,  # joint_1_0
-    0.639000,  # joint_13_0
-    1.096000,  # joint_5_0
-    1.337000,  # joint_9_0
-    0.265000,  # joint_2_0
-    0.494000,  # joint_14_0
-    0.080000,  # joint_6_0
-    0.285000,  # joint_10_0
-    0.298000,  # joint_3_0
-    -0.162000,  # joint_15_0
-    0.150000,  # joint_7_0
-    0.317000,  # joint_11_0
+    0.082, 1.104, 0.005, 0.029,
+    1.244, 1.163, 1.096, 1.337,
+    0.265, 0.953, 0.080, 0.285,
+    0.298, -0.138, 0.150, 0.317,
 ]
 
 
@@ -163,12 +124,6 @@ class AllegroHandGraspEnv(AllegroHandHoraEnv):
         reset_buffer_mask = self.episode_length_buf < self.reset_buffer_steps
         
         good_grasp = ((~reset_buffer_mask) & near_object & gripping & above_floor) | (reset_buffer_mask & above_floor)
-        # good_grasp = near_object & gripping & above_floor
-        
-        # print(torch.norm(fingertip_pos - obj_pos, dim=-1))
-        # print(torch.norm(contact_forces, dim=-1))
-        # print(near_object, gripping, above_floor, num_fingertips_in_contact)
-        # print("=======================================")
             
         terminated = ~good_grasp
         time_out = self.episode_length_buf >= self.max_episode_length - 1

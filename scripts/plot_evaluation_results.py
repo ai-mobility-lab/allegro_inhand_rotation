@@ -49,12 +49,23 @@ def load_experiments(root):
                 if not math.isclose(means[metric], summary["metrics"][metric]["mean"],
                                     rel_tol=1e-9, abs_tol=1e-12):
                     raise ValueError(f"Mean {metric} disagrees with {summary_path}")
+            limit = summary["metadata"]["max_episode_steps"]
+            if not math.isfinite(limit) or limit <= 0:
+                raise ValueError(f"Invalid max_episode_steps in {summary_path}")
+            weighted_contact = summary["metrics"]["contact_mask_ratio"]["length_weighted_mean"]
+            expected = math.fsum(e["contact_mask_ratio"] * e["episode_length_steps"]
+                                 for e in episodes) / (len(episodes) * limit)
+            if not math.isclose(weighted_contact, expected, rel_tol=1e-9, abs_tol=1e-12):
+                raise ValueError(f"Length-weighted contact ratio disagrees with {summary_path}")
+        else:
+            raise ValueError(f"Missing {summary_path}; length-weighted contact ratio requires a summary")
         experiments.append({
             "experiment": path.parent.relative_to(root).as_posix(),
             "episodes": episodes,
             "total_episodes": len(episodes),
             "truncated_episodes": truncated,
             "truncated_ratio": truncated / len(episodes),
+            "length_weighted_mean_contact_mask_ratio": weighted_contact,
             **{f"mean_{metric}": value for metric, value in means.items()},
         })
     if not experiments:
@@ -84,7 +95,7 @@ def main():
         color, marker = colors(i % colors.N), markers[i % len(markers)]
         x = [e["contact_mask_ratio"] for e in experiment["episodes"]]
         y = [e["rotations"] for e in experiment["episodes"]]
-        axes[0].scatter(experiment["mean_contact_mask_ratio"], experiment["mean_rotations"],
+        axes[0].scatter(experiment["length_weighted_mean_contact_mask_ratio"], experiment["mean_rotations"],
                         s=135, color=color, marker=marker, edgecolors="white", linewidths=0.8,
                         zorder=3)
         axes[1].scatter(x, y, s=25, color=color, marker=marker, alpha=0.45,
@@ -94,8 +105,9 @@ def main():
     axes[0].set_title("Experiment means")
     total = sum(e["total_episodes"] for e in experiments)
     axes[1].set_title(f"Individual episodes (n = {total:,})")
+    axes[0].set_xlabel("Length-weighted mean contact ratio")
+    axes[1].set_xlabel("Episode contact ratio")
     for ax in axes:
-        ax.set_xlabel("Contact ratio")
         ax.set_ylabel("Rotations (signed net turns)")
         ax.grid(alpha=0.2)
         ax.set_axisbelow(True)
@@ -105,8 +117,8 @@ def main():
     fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.055),
                ncol=2, frameon=False, fontsize=10)
     fig.text(0.5, 0.025,
-             "Contact ratio = qualifying finger images / all finger images. "
-             "Experiment means weight each episode equally.",
+             "Left: mean(contact ratio × episode steps / commanded step limit). "
+             "Right: per-episode contact ratio. Rotations are unweighted.",
              ha="center", fontsize=10, color="#475467")
     fig.tight_layout(rect=(0, 0.23, 1, 0.94))
     for suffix in ("png", "svg", "pdf"):

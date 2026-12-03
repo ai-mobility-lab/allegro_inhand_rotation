@@ -6,10 +6,10 @@ name: LeftAllegroHandDigitContactHora
 env:
   hora:
     # 9 object values + 12 world-frame normal forces + 4 friction magnitudes (N).
-    # privInfoDim: 9
+    privInfoDim: 9
     # privInfoDim: 21
     # privInfoDim: 25
-    privInfoDim: 13
+    # privInfoDim: 13
   contact:
     forceMax: 1.0  # N; per-pad continuous contact score saturates at here
     frictionForceMax: 1.0  # N; per-pad continuous friction score saturates at here

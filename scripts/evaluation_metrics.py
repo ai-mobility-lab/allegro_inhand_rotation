@@ -150,6 +150,12 @@ def save_report(output_dir: Path, episodes: list[dict], metadata: dict, status: 
             "max": max(values) if values else None,
             "mean": math.fsum(values) / len(values) if values else None,
         }
+    # Scale each episode by its fraction of the commanded horizon, then
+    # average across completed episodes so early drops reduce the metric.
+    stats["contact_mask_ratio"]["length_weighted_mean"] = (
+        math.fsum(row["contact_mask_ratio"] * row["episode_length_steps"] for row in episodes)
+        / (len(episodes) * metadata["max_episode_steps"]) if episodes else None
+    )
     report = {
         "status": status,
         "completed_episodes": len(episodes),
@@ -174,7 +180,7 @@ def save_report(output_dir: Path, episodes: list[dict], metadata: dict, status: 
     path = output_dir / "summary.csv"
     temporary = path.with_suffix(".csv.tmp")
     with temporary.open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["metric", "min", "max", "mean"])
+        writer = csv.DictWriter(stream, fieldnames=["metric", "min", "max", "mean", "length_weighted_mean"])
         writer.writeheader()
         writer.writerows({"metric": name, **values} for name, values in stats.items())
     temporary.replace(path)

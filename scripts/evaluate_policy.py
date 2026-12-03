@@ -196,6 +196,7 @@ def run_evaluation(args, extra_overrides, simulation_app):
         "rotation_axis_world": [0, 0, rotation_direction],
         "rotation_definition": f"sum of shortest world-frame rotation increments projected onto {rotation_axis} / (2*pi); signed fractional net turns",
         "contact_ratio_definition": "qualifying finger images / all finger images, including terminal step; summary mean weights episodes equally",
+        "contact_ratio_length_weighted_mean_definition": "mean(contact_mask_ratio * episode_length_steps / max_episode_steps), across completed episodes; max_episode_steps is the commanded --episode_steps limit",
         "sampling": "one mask per finger per control step, before auto-reset; no initial reset frame",
     }
     episodes = []

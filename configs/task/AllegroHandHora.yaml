@@ -37,7 +37,7 @@ env:
 
   reward:
     # World Z: -1 clockwise, +1 counterclockwise, viewed from above (+Z).
-    rotationDirection: -1
+    rotationDirection: +1
     angvelClipMin: -0.5
     angvelClipMax: 0.5
     rotateRewardScale: 1.0
@@ -83,7 +83,7 @@ env:
     # sampleProb: [0.35, 0.2, 0.45]
     # type: "cuboid_default"
     # sampleProb: [1.0]
-    type: "ycb_016_pear"
+    type: "ycb_014_lemon"
     sampleProb: [1.0]
 
   asset:

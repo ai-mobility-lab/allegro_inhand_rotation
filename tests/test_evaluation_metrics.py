@@ -122,7 +122,7 @@ class EvaluationMetricsTests(unittest.TestCase):
         self.assertEqual(completed[0]["total_mask_images"], 8)
         self.assertAlmostEqual(completed[0]["rotations"], .5)
 
-    def test_saved_summary_weights_episodes_equally(self):
+    def test_saved_summary_includes_equal_and_length_weighted_means(self):
         rows = []
         for i, length in enumerate((1, 3)):
             stats = EpisodeMetrics(.1)
@@ -131,21 +131,30 @@ class EvaluationMetricsTests(unittest.TestCase):
             rows.append(stats.finish(i, i == 0, i == 1))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            save_report(path, [], {"requested_episodes": 2}, "running")
-            self.assertIsNone(json.loads((path / "summary.json").read_text())["metrics"]["rotations"]["mean"])
-            save_report(path, rows, {"requested_episodes": 2}, "complete")
+            metadata = {"requested_episodes": 2, "max_episode_steps": 4}
+            save_report(path, [], metadata, "running")
+            empty_metrics = json.loads((path / "summary.json").read_text())["metrics"]
+            self.assertIsNone(empty_metrics["rotations"]["mean"])
+            self.assertIsNone(empty_metrics["contact_mask_ratio"]["length_weighted_mean"])
+            partial = save_report(path, rows[1:], metadata, "running")
+            self.assertEqual(partial["metrics"]["contact_mask_ratio"]["length_weighted_mean"], .75)
+            save_report(path, rows, metadata, "complete")
             report = json.loads((path / "summary.json").read_text())
             self.assertEqual(report["completed_episodes"], 2)
             self.assertEqual(report["terminated_episodes"], 1)
             self.assertEqual(report["truncated_episodes"], 1)
             self.assertEqual(report["metrics"]["episode_length_steps"], {"min": 1, "max": 3, "mean": 2})
-            self.assertEqual(report["metrics"]["contact_mask_ratio"], {"min": 0, "max": 1, "mean": .5})
+            self.assertEqual(report["metrics"]["contact_mask_ratio"],
+                             {"min": 0, "max": 1, "mean": .5, "length_weighted_mean": .375})
             with (path / "episodes.csv").open() as stream:
                 saved_rows = list(csv.DictReader(stream))
             self.assertEqual(len(saved_rows), 2)
             self.assertEqual(saved_rows[1]["total_mask_images"], "12")
             with (path / "summary.csv").open() as stream:
-                self.assertEqual(len(list(csv.DictReader(stream))), 4)
+                summary_rows = {row["metric"]: row for row in csv.DictReader(stream)}
+            self.assertEqual(len(summary_rows), 4)
+            self.assertEqual(summary_rows["contact_mask_ratio"]["length_weighted_mean"], "0.375")
+            self.assertEqual(summary_rows["rotations"]["length_weighted_mean"], "")
 
     def test_parallel_async_resets_keep_episode_metrics_separate(self):
         tracker = ParallelEpisodeMetrics(2, 3, .1)

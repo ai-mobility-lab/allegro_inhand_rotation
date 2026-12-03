@@ -100,10 +100,26 @@ are still resampled per episode, all from the matching fixed-scale grasp cache
 generate grasps for the requested scale; caches for other scales are not substituted.
 Explicit Hydra overrides can change the fixed scale or re-enable scale randomization.
 
+By default, the grasp-cache directory follows `task.env.object.type`. To evaluate
+a different object while keeping the training object's grasp cache, explicitly
+set `task.env.grasp_cache_object_type` to the object type in the saved training
+configuration. For example, append these overrides to the evaluation command:
+
+```bash
+    -- task.env.object.type=ycb_006_mustard_bottle \
+       ++task.env.grasp_cache_object_type=ycb_016_pear
+```
+
+This loads the mustard-bottle asset with initial hand joint positions and object
+poses from `cache/ycb_016_pear/`. The cache filename prefix and scale selection
+are unchanged. Omit the cache-object override for the usual matching-object case.
+Transferred grasps may intersect or fail to hold the new geometry.
+
 ## Metrics
 
-All statistics are computed **across completed episodes**, weighting each episode
-equally. A drop or timeout completes an episode. Terminal steps are measured
+All statistics are computed **across completed episodes**. The standard mean
+weights each episode equally; contact ratio also has a length-weighted mean.
+A drop or timeout completes an episode. Terminal steps are measured
 before IsaacLab auto-resets; the initial reset frame is excluded.
 
 | Field | Definition |
@@ -112,6 +128,16 @@ before IsaacLab auto-resets; the initial reset frame is excluded.
 | `episode_length_seconds` | Control steps multiplied by the simulator's control timestep. |
 | `rotations` | Sum of successive object quaternion rotation increments projected onto the configured world Z direction (`rotationDirection`), divided by 2π. Signed, fractional net turns in the task's rewarded direction; reverse motion subtracts. No reward clipping or integer rounding. |
 | `contact_mask_ratio` | Number of finger mask images with **at least 1%** active pixels, divided by all finger mask images in that episode. A value of 0.25 means 25% of images qualify. |
+
+The contact ratio summary also includes `length_weighted_mean`, calculated as
+`mean(contact_mask_ratio * episode_length_steps / max_episode_steps)`.
+Each episode's weight is its length relative to the commanded `--episode_steps`
+limit, recorded as `max_episode_steps`. The scaled values are averaged over
+completed episodes, so early drops reduce this metric. For example, with a
+commanded limit of 4 steps, episodes of 1 and 3 steps with contact ratios of 0
+and 1 have an equal-weight mean of 0.5 and a length-weighted mean of 0.375.
+With no completed episodes, the
+length-weighted mean is null.
 
 Each of the four finger images counts separately, so an N-step episode contains
 4N mask images. A contact pixel requires finite positive tactile depth and
@@ -136,8 +162,10 @@ is created under the checkpoint run's `evaluation/` directory.
   episode index within that environment (`env_episode`), the metrics above,
   qualifying/total mask counts, and termination/timeout flags.
 - `summary.json`: min/max/mean for every metric, episode counts, run status,
-  checkpoint, seed, and measurement settings.
-- `summary.csv`: metric, min, max, and mean columns.
+  checkpoint, seed, and measurement settings, plus `length_weighted_mean` under
+  `metrics.contact_mask_ratio`.
+- `summary.csv`: metric, min, max, mean, and length_weighted_mean columns. The
+  length_weighted_mean column is populated only for contact_mask_ratio.
 - `config.yaml`: exact, unmodified copy of the selected training snapshot.
 - `evaluation_config.yaml`: resolved effective configuration, starting from that
   snapshot, disabling mass/COM/friction/PD-gain/scale randomization and setting
