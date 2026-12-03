@@ -479,9 +479,11 @@ class AllegroHandHoraEnv(DirectRLEnv):
         self._setup_domain_rand_config(env_cfg["randomization"])
         self._setup_reward_config(env_cfg["reward"])
         self._setup_object_info(env_cfg["object"])
-        # Use the configured type (e.g. cuboid_default), not expanded asset names
-        # such as cuboid_0. Grasp generation inherits this same cache directory.
-        self.grasp_cache_dir = os.path.join(REPO_ROOT, "cache", self.object_type)
+        # Default to the configured object type (e.g. cuboid_default), not expanded
+        # asset names. Override the cache type for evaluation on a different object.
+        self.grasp_cache_dir = os.path.join(
+            REPO_ROOT, "cache", env_cfg.get("grasp_cache_object_type", self.object_type)
+        )
         self.prop_hist_len = env_cfg["hora"]["propHistoryLen"]
         self.num_env_factors = env_cfg["hora"]["privInfoDim"]
         self.force_scale = env_cfg.get("forceScale", 0.0)
