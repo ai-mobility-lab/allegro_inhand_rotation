@@ -81,10 +81,10 @@ env:
   object:
     # type: "cylinder_default+cuboid_default+sphere_default" # 'block' # can be block, egg or pen
     # sampleProb: [0.35, 0.2, 0.45]
-    # type: "cuboid_default"
-    # sampleProb: [1.0]
-    type: "ycb_014_lemon"
+    type: "cylinder_default"
     sampleProb: [1.0]
+    # type: "ycb_016_pear"
+    # sampleProb: [1.0]
 
   asset:
     handAsset: 'assets/allegro/allegro_hora.urdf'

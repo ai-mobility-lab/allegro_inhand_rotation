@@ -139,6 +139,13 @@ and 1 have an equal-weight mean of 0.5 and a length-weighted mean of 0.375.
 With no completed episodes, the
 length-weighted mean is null.
 
+The contact ratio summary includes `truncated_mean`: the arithmetic mean of
+`contact_mask_ratio` over episodes with `truncated=True`, weighting each selected
+episode equally. Episodes with both `terminated=True` and `truncated=True` are
+included (a drop at the timeout). The existing `truncated_episodes` field gives
+the number of selected episodes. With no truncated episodes, this mean is null
+in JSON and blank in CSV.
+
 Each of the four finger images counts separately, so an N-step episode contains
 4N mask images. A contact pixel requires finite positive tactile depth and
 `nominal_depth - depth > tactile_mask_eps` (default 0.0003 m). Masks use the same
@@ -162,10 +169,10 @@ is created under the checkpoint run's `evaluation/` directory.
   episode index within that environment (`env_episode`), the metrics above,
   qualifying/total mask counts, and termination/timeout flags.
 - `summary.json`: min/max/mean for every metric, episode counts, run status,
-  checkpoint, seed, and measurement settings, plus `length_weighted_mean` under
-  `metrics.contact_mask_ratio`.
-- `summary.csv`: metric, min, max, mean, and length_weighted_mean columns. The
-  length_weighted_mean column is populated only for contact_mask_ratio.
+  checkpoint, seed, and measurement settings, plus `length_weighted_mean` and
+  `truncated_mean` under `metrics.contact_mask_ratio`.
+- `summary.csv`: metric, min, max, mean, length_weighted_mean, and truncated_mean
+  columns. The last two columns are populated only for contact_mask_ratio.
 - `config.yaml`: exact, unmodified copy of the selected training snapshot.
 - `evaluation_config.yaml`: resolved effective configuration, starting from that
   snapshot, disabling mass/COM/friction/PD-gain/scale randomization and setting
