@@ -42,6 +42,7 @@ simulation_app = app_launcher.app
 import os
 import hydra
 import datetime
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from termcolor import cprint
 from omegaconf import DictConfig, OmegaConf
 from hydra.utils import to_absolute_path
@@ -98,81 +99,85 @@ def main(config: DictConfig):
     output_dif = os.path.join("outputs", config.train.ppo.output_name)
     os.makedirs(output_dif, exist_ok=True)
 
-    log_path = os.path.join(output_dif, f"log_{date}.txt")
-    log_file = open(log_path, "a")
-    sys.stdout = Tee(sys.stdout, log_file)
-    sys.stderr = Tee(sys.stderr, log_file)
-    cprint(f"Logging terminal output to {log_path}", "cyan", attrs=["bold"])
+    with ExitStack() as cleanup:
+        log_path = os.path.join(output_dif, f"log_{date}.txt")
+        log_file = cleanup.enter_context(open(log_path, "a"))
+        cleanup.enter_context(redirect_stdout(Tee(sys.stdout, log_file)))
+        cleanup.enter_context(redirect_stderr(Tee(sys.stderr, log_file)))
+        cprint(f"Logging terminal output to {log_path}", "cyan", attrs=["bold"])
 
-    # Initialize wandb if enabled
-    if config.wandb.enabled:
-        config_dict = OmegaConf.to_container(config, resolve=True)
-        wandb_config = {}
-        for _ in range(2):
-            wandb_config.update(dict(config_dict["task"]))
-            wandb_config.update(dict(config_dict["train"]))
+        # Initialize wandb if enabled
+        if config.wandb.enabled:
+            config_dict = OmegaConf.to_container(config, resolve=True)
+            wandb_config = {}
+            for _ in range(2):
+                wandb_config.update(dict(config_dict["task"]))
+                wandb_config.update(dict(config_dict["train"]))
 
-        wandb.init(
-            project=config.wandb.project,
-            entity=config.wandb.entity,
-            config={**wandb_config},
-            sync_tensorboard=True,
-        )
-        del config_dict
-        del wandb_config
-
-        # set run name
-        wandb.run.name = (
-            ("stage1" if config.train.algo == "PPO" else "stage2") + "_" + config.task_name + "_" + date
-        )
-        wandb.run.save()
-        cprint(f"Wandb initialized: {config.wandb.entity}/{config.wandb.project}", "cyan", attrs=["bold"])
-
-
-    cprint("Start Building the Environment", "green", attrs=["bold"])
-    env = isaaclab_task_map[config.task_name](
-        config=omegaconf_to_dict(config.task),
-        sim_device=config.sim_device,
-        headless=config.headless,
-    )
-
-    agent = eval(config.train.algo)(env, output_dif, full_config=config)
-
-    if config.test:
-        agent.restore_test(config.train.load_path)
-        agent.test()
-    else:
-        # date = str(datetime.datetime.now().strftime("%m%d%H"))
-        print(git_diff_config("./"))
-        os.system(f"git diff HEAD > {output_dif}/gitdiff.patch")
-        with open(
-            os.path.join(output_dif, f"config_{date}_{git_hash()}.yaml"), "w"
-        ) as f:
-            f.write(OmegaConf.to_yaml(config))
-
-        # check whether execute train by mistake:
-        best_ckpt_path = os.path.join(
-            "outputs",
-            config.train.ppo.output_name,
-            "stage1_nn" if config.train.algo == "PPO" else "stage2_nn",
-            "best.pth",
-        )
-        if os.path.exists(best_ckpt_path):
-            user_input = input(
-                f"are you intentionally going to overwrite files in {config.train.ppo.output_name}, type yes to continue \n"
+            wandb.init(
+                project=config.wandb.project,
+                entity=config.wandb.entity,
+                config={**wandb_config},
+                sync_tensorboard=True,
             )
-            if user_input != "yes":
-                exit()
+            cleanup.callback(wandb.finish)
+            del config_dict
+            del wandb_config
 
-        agent.restore_train(config.train.load_path)
-        agent.train()
+            # set run name
+            wandb.run.name = (
+                ("stage1" if config.train.algo == "PPO" else "stage2") + "_" + config.task_name + "_" + date
+            )
+            wandb.run.save()
+            cprint(f"Wandb initialized: {config.wandb.entity}/{config.wandb.project}", "cyan", attrs=["bold"])
 
-    # Clean up wandb
-    if config.wandb.enabled:
-        wandb.finish()
-        cprint("Wandb session finished", "cyan", attrs=["bold"])
+
+        cprint("Start Building the Environment", "green", attrs=["bold"])
+        env = isaaclab_task_map[config.task_name](
+            config=omegaconf_to_dict(config.task),
+            sim_device=config.sim_device,
+            headless=config.headless,
+        )
+
+        # The HORA wrapper stores the Isaac Lab environment in `env`.
+        cleanup.callback(env.env.close)
+
+        agent = eval(config.train.algo)(env, output_dif, full_config=config)
+        cleanup.callback(agent.writer.close)
+
+        if config.test:
+            agent.restore_test(config.train.load_path)
+            agent.test()
+        else:
+            # date = str(datetime.datetime.now().strftime("%m%d%H"))
+            print(git_diff_config("./"))
+            os.system(f"git diff HEAD > {output_dif}/gitdiff.patch")
+            with open(
+                os.path.join(output_dif, f"config_{date}_{git_hash()}.yaml"), "w"
+            ) as f:
+                f.write(OmegaConf.to_yaml(config))
+
+            # check whether execute train by mistake:
+            best_ckpt_path = os.path.join(
+                "outputs",
+                config.train.ppo.output_name,
+                "stage1_nn" if config.train.algo == "PPO" else "stage2_nn",
+                "best.pth",
+            )
+            if os.path.exists(best_ckpt_path):
+                user_input = input(
+                    f"are you intentionally going to overwrite files in {config.train.ppo.output_name}, type yes to continue \n"
+                )
+                if user_input != "yes":
+                    exit()
+
+            agent.restore_train(config.train.load_path)
+            agent.train()
 
 
 if __name__ == "__main__":
-    main()
-    simulation_app.close()
+    try:
+        main()
+    finally:
+        # Training does not use Replicator; do not wait for its workflows.
+        simulation_app.close(wait_for_replicator=False)

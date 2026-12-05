@@ -26,4 +26,4 @@ env:
     # Multiplies sum(clamp(normal_force_magnitude / forceMax, 0, forceMax)); disabled by default.
     fingertipContactRewardScale: 0.00
     fingertipFrictionRewardScale: 0.0  # times sum of per-pad friction magnitudes in N
-    graspQualityRewardScale: 1.0  # opt in with 1.0 for the grasp-quality experiment
+    graspQualityRewardScale: 0.0  # opt in with 1.0 for the grasp-quality experiment

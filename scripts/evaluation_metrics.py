@@ -156,6 +156,11 @@ def save_report(output_dir: Path, episodes: list[dict], metadata: dict, status: 
         math.fsum(row["contact_mask_ratio"] * row["episode_length_steps"] for row in episodes)
         / (len(episodes) * metadata["max_episode_steps"]) if episodes else None
     )
+    truncated_contact_ratios = [row["contact_mask_ratio"] for row in episodes if row["truncated"]]
+    stats["contact_mask_ratio"]["truncated_mean"] = (
+        math.fsum(truncated_contact_ratios) / len(truncated_contact_ratios)
+        if truncated_contact_ratios else None
+    )
     report = {
         "status": status,
         "completed_episodes": len(episodes),
@@ -180,7 +185,9 @@ def save_report(output_dir: Path, episodes: list[dict], metadata: dict, status: 
     path = output_dir / "summary.csv"
     temporary = path.with_suffix(".csv.tmp")
     with temporary.open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["metric", "min", "max", "mean", "length_weighted_mean"])
+        writer = csv.DictWriter(stream, fieldnames=[
+            "metric", "min", "max", "mean", "length_weighted_mean", "truncated_mean",
+        ])
         writer.writeheader()
         writer.writerows({"metric": name, **values} for name, values in stats.items())
     temporary.replace(path)

@@ -136,6 +136,7 @@ class EvaluationMetricsTests(unittest.TestCase):
             empty_metrics = json.loads((path / "summary.json").read_text())["metrics"]
             self.assertIsNone(empty_metrics["rotations"]["mean"])
             self.assertIsNone(empty_metrics["contact_mask_ratio"]["length_weighted_mean"])
+            self.assertIsNone(empty_metrics["contact_mask_ratio"]["truncated_mean"])
             partial = save_report(path, rows[1:], metadata, "running")
             self.assertEqual(partial["metrics"]["contact_mask_ratio"]["length_weighted_mean"], .75)
             save_report(path, rows, metadata, "complete")
@@ -145,7 +146,8 @@ class EvaluationMetricsTests(unittest.TestCase):
             self.assertEqual(report["truncated_episodes"], 1)
             self.assertEqual(report["metrics"]["episode_length_steps"], {"min": 1, "max": 3, "mean": 2})
             self.assertEqual(report["metrics"]["contact_mask_ratio"],
-                             {"min": 0, "max": 1, "mean": .5, "length_weighted_mean": .375})
+                             {"min": 0, "max": 1, "mean": .5, "length_weighted_mean": .375,
+                              "truncated_mean": 1})
             with (path / "episodes.csv").open() as stream:
                 saved_rows = list(csv.DictReader(stream))
             self.assertEqual(len(saved_rows), 2)
@@ -155,6 +157,32 @@ class EvaluationMetricsTests(unittest.TestCase):
             self.assertEqual(len(summary_rows), 4)
             self.assertEqual(summary_rows["contact_mask_ratio"]["length_weighted_mean"], "0.375")
             self.assertEqual(summary_rows["rotations"]["length_weighted_mean"], "")
+            self.assertEqual(float(summary_rows["contact_mask_ratio"]["truncated_mean"]), 1)
+            self.assertEqual(summary_rows["rotations"]["truncated_mean"], "")
+
+    def test_truncated_contact_mean_filters_episodes_and_includes_simultaneous_drop(self):
+        rows = []
+        # Equal episode weighting: truncated ratios 1/4 and 3/4 average to 1/2,
+        # despite different lengths. A drop at the timeout still counts.
+        for i, (length, contacts, terminated, truncated) in enumerate((
+            (1, 4, True, False), (2, 1, False, True), (4, 3, True, True),
+        )):
+            stats = EpisodeMetrics(.1)
+            masks = [np.full((2, 2), finger < contacts) for finger in range(4)]
+            for _ in range(length):
+                stats.add_step(quat_z(0), quat_z(0), masks)
+            rows.append(stats.finish(i, terminated, truncated))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            metadata = {"max_episode_steps": 4}
+            no_timeouts = save_report(path, rows[:1], metadata, "running")
+            self.assertIsNone(no_timeouts["metrics"]["contact_mask_ratio"]["truncated_mean"])
+            with (path / "summary.csv").open() as stream:
+                contact = next(row for row in csv.DictReader(stream) if row["metric"] == "contact_mask_ratio")
+            self.assertEqual(contact["truncated_mean"], "")
+            report = save_report(path, rows, metadata, "complete")
+            self.assertEqual(report["truncated_episodes"], 2)
+            self.assertEqual(report["metrics"]["contact_mask_ratio"]["truncated_mean"], .5)
 
     def test_parallel_async_resets_keep_episode_metrics_separate(self):
         tracker = ParallelEpisodeMetrics(2, 3, .1)
