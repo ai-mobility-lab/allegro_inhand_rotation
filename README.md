@@ -4,8 +4,12 @@
 
 [IsaacGym → IsaacLab 설정 호환성 및 마이그레이션](docs/isaaclab_config_compatibility.md)
 
+:rocket: deployment policy로 feelsight dataset을 수집하는 GUI 제작 중 (2026-12-10)  
+:rocket: antipodal grasp penalty 추가 (2026-12-10)  
+:rocket: ycb_014_lemon의 grasp cache 생성을 위한 canonical pose 설정 (2026-12-09)  
+:rocket: deployment 코드 변경 (2026-12-09)  
 :rocket: 엄지 손가락 tactile sensor 방향 변경 (2026-11-30)  
-:rocket: initial grasp 생성을 위한 canonical pose 수정 (2026-11-30)  
+:rocket: ~~ initial grasp 생성을 위한 canonical pose 수정 (2026-11-30) (폐기됨) ~~  
 :rocket: grasp qaultiy 기반 보상 항 추가 (2026-11-20)  
 :rocket: 마찰력 기반 보상 항 실험 정리 (2026-10-21)  
 :rocket: 촉각 센서 접촉 최대화를 위한 새로운 [task 파일](configs/task/LeftAllegroHandDigitContactHora.yaml) 추가 (2026-10-02)  
