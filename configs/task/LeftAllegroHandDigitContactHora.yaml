@@ -19,7 +19,11 @@ env:
     rewardMax: 0.5
     targetMagnitude: 0.1
     emaDecay: 0.97
+  antipodal:
+    angleToleranceDeg: 10.0  # each normal must align with the contact line
+    minContactForce: 0.01  # N; each pad's normal force must exceed this
   reward:
+    antipodalPenaltyScale: -1.0  # times continuous cost in [0, 1]; 0 disables
     fallPenaltyScale: 0.0  # added once on fall termination; 0 disables the penalty
     angvelClipMin: -0.5
     angvelClipMax: 0.5

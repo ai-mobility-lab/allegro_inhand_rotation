@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OBJECT_NAME=ycb_016_pear
+OBJECT_NAME=ycb_014_lemon
 SCALE=0.8
 
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

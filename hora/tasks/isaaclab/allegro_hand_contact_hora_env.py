@@ -6,6 +6,7 @@ import torch
 from isaaclab.sensors import ContactSensor, ContactSensorCfg
 
 from .allegro_hand_hora_env import AllegroHandHoraEnv, quat_to_axis_angle
+from .antipodal_grasp import antipodal_grasp_penalty
 from .grasp_quality import grasp_quality, shape_grasp_quality
 from isaaclab.utils.math import quat_apply_inverse, quat_conjugate, quat_mul
 
@@ -23,6 +24,17 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         self.friction_force_max = float(env_cfg["contact"]["frictionForceMax"])
         self.friction_reward_scale = float(env_cfg["reward"]["fingertipFrictionRewardScale"])
         self.grasp_quality_reward_scale = float(env_cfg["reward"].get("graspQualityRewardScale", 0.0))
+        self.antipodal_penalty_scale = float(env_cfg["reward"].get("antipodalPenaltyScale", 0.0))
+        if not math.isfinite(self.antipodal_penalty_scale) or self.antipodal_penalty_scale > 0:
+            raise ValueError("antipodalPenaltyScale must be finite/non-positive")
+        antipodal_cfg = env_cfg.get("antipodal", {})
+        angle_tolerance = float(antipodal_cfg.get("angleToleranceDeg", 10.0))
+        self.antipodal_min_contact_force = float(antipodal_cfg.get("minContactForce", 0.01))
+        if not math.isfinite(angle_tolerance) or not 0 < angle_tolerance < 90:
+            raise ValueError("antipodal angleToleranceDeg must be finite and in (0, 90)")
+        if not math.isfinite(self.antipodal_min_contact_force) or self.antipodal_min_contact_force < 0:
+            raise ValueError("antipodal minContactForce must be finite/non-negative")
+        self.antipodal_cos_tolerance = math.cos(math.radians(angle_tolerance))
         self.fall_penalty_scale = float(env_cfg["reward"].get("fallPenaltyScale", 0.0))
         if not math.isfinite(self.fall_penalty_scale) or self.fall_penalty_scale > 0:
             raise ValueError("fallPenaltyScale must be finite/non-positive")
@@ -59,7 +71,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
                 filter_prim_paths_expr=["/World/envs/env_.*/Object"],
                 update_period=0.0,
                 track_friction_forces=True,
-                track_contact_points=self.grasp_quality_reward_scale > 0,
+                track_contact_points=(self.grasp_quality_reward_scale > 0 or self.antipodal_penalty_scale < 0),
                 max_contact_data_count_per_prim=16,
             ))
             self.scene.sensors[f"fingertip_contact_{i}"] = sensor
@@ -124,12 +136,30 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         reward = reward + contact_reward + friction_reward
         if self.grasp_quality_reward_scale > 0:
             reward = reward + self._grasp_quality_reward()
+        if self.antipodal_penalty_scale < 0:
+            reward = reward + self._antipodal_penalty(contact_forces)
         # Match the base environment's fall termination; timeouts alone incur no penalty.
         fell = self.object_pos[:, -1] < self.reset_z_threshold
         fall_penalty = self.fall_penalty_scale * fell.to(dtype=reward.dtype)
         self.extras["fall_penalty"] = fall_penalty.mean()
         reward = reward + fall_penalty
         return reward
+
+    def _antipodal_penalty(self, contact_forces):
+        positions_w = torch.stack([
+            sensor.data.contact_pos_w[:, 0, 0]
+            for sensor in self.fingertip_contact_sensors
+        ], dim=1)
+        cost, pairs_satisfied = antipodal_grasp_penalty(
+            positions_w, contact_forces, self.antipodal_cos_tolerance,
+            self.antipodal_min_contact_force,
+        )
+        penalty = self.antipodal_penalty_scale * cost
+        self.extras["antipodal_penalty"] = penalty.mean()
+        self.extras["antipodal_satisfied"] = pairs_satisfied.any(dim=-1).float().mean()
+        for i, pair_name in enumerate(("thumb_middle", "index_ring")):
+            self.extras[f"antipodal_satisfied_{pair_name}"] = pairs_satisfied[:, i].float().mean()
+        return penalty
 
     def _grasp_quality_reward(self):
         # One averaged contact point per pad/object pair; no-contact pairs are

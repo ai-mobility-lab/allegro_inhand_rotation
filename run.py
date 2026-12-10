@@ -43,7 +43,7 @@ def main(config: DictConfig):
         if checkpoint_right is None:
             raise ValueError("checkpoint_right (or checkpoint) must be specified for two-hand mode")
 
-        agent = HardwarePlayerTwoHands(debug=debug)
+        agent = HardwarePlayerTwoHands(debug=debug, config=config)
         agent.restore(checkpoint_right, checkpoint_left)
         agent.deploy()
     else:
@@ -51,7 +51,7 @@ def main(config: DictConfig):
         if checkpoint_single is None:
             raise ValueError("checkpoint must be specified for single-hand mode")
 
-        agent = HardwarePlayer()
+        agent = HardwarePlayer(config=config)
         agent.restore(checkpoint_single)
         agent.deploy()
 
