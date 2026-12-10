@@ -1,0 +1,214 @@
+# Deployment Feelsight collection GUI
+
+`scripts/collect_deployment_feelsight_gui.py` combines the existing single-hand
+`HardwarePlayer`/`InteractiveDeployment` controller with camera previews and a
+separate recording worker. It does not start Isaac Sim. The existing CLI deployment
+and simulator collection scripts are unchanged.
+
+## Install and launch
+
+Use the same Python environment and sourced ROS2 installation as `run.py`. The
+Allegro position controller must already be running, publishing `/joint_states`
+with `ah_joint00` through `ah_joint33`. The GUI publishes to
+`/allegro_hand_position_controller/commands`.
+
+```bash
+python -m pip install -r feelsight_gui_requirements.txt
+python -m pip install -e ~/projects/inhand_manipulation/digit-interface
+
+python scripts/collect_deployment_feelsight_gui.py \
+  --checkpoint outputs/LeftAllegroHandDigitContactHora/<cache>/stage2_nn/best.pth
+```
+
+Tk must be available in that Python installation (`python -m tkinter` checks it).
+For system Python this is usually the `python3-tk` OS package; for Conda use its
+`tk` package. A graphical display is required. The GUI also needs the deployment
+dependencies already used by `run.py`, including PyTorch and `rclpy`.
+
+The default task is `LeftAllegroHandDigitContactHora`. `--task`, `--device`,
+`--policy-hz`, and positional Hydra overrides are supported:
+
+```bash
+python scripts/collect_deployment_feelsight_gui.py \
+  --checkpoint /path/to/best.pth --device cuda:0 \
+  task.env.grasp_cache_object_type=ycb_016_pear \
+  deployment.grasp_cache_name=allegro_left
+```
+
+Reset uses the same task/object/scale grasp cache as CLI deployment. An explicit
+`deployment.initial_pose=[...]` override bypasses the cache; its 16 values are
+physical index, middle, ring, thumb, in radians. The URDF selected by the task is
+used for visualization and saved fingertip kinematics. Policy weights must match
+the existing deployment player's stage-2 architecture.
+
+Settings are saved to `configs/feelsight_deployment.local.json` (Git-ignored).
+`--settings /path/to/settings.json` selects another settings file.
+`configs/feelsight_deployment.example.json` documents the fields. The checkpoint
+in settings is loaded on startup; `--checkpoint` overrides and saves that choice.
+Before a settings file exists, the default checkpoint is
+`outputs/LeftAllegroHandDigitContactHora/cylinder_gq_10_1/stage2_nn/best.pth`.
+If that file or its grasp cache is missing, the GUI reports the error and remains
+available for selecting a checkpoint. No policy motion starts automatically.
+
+`--preview-only` opens sensor previews and settings without importing ROS or
+loading a policy. Recording is disabled in that mode because joint feedback and
+command targets are required.
+
+## Controls
+
+1. In **Settings**, enter each physical finger's DIGIT serial. Blank fingers are
+   disabled and excluded from collection. Configured but missing sensors display
+   **not connected** and prevent synchronized samples until they reconnect.
+   Choose **DIGIT resolution**: QVGA (320×240, default) or VGA (640×480), shared
+   by all fingers at 30 fps. Saved/displayed frames use portrait dimensions
+   240×320 or 480×640 respectively, from `Digit.get_frame()`;
+   OpenCV BGR is converted to RGB for display and saving.
+2. Enable RealSense and optionally set its serial. With a blank serial, exactly
+   one camera must be detected; multiple cameras produce a message listing the
+   available serials. **RealSense RGB resolution** and **RealSense native depth
+   resolution** each have manual **Width** and **Height** fields in pixels, with
+   no preset candidate list. Both default to 640×480 at 30 fps. Enter dimensions
+   supported by your camera at that frame rate. Unsupported modes show a connection
+   error with the requested sizes. Settings files retain the `WIDTHxHEIGHT` format.
+   Depth is aligned to color: previews and saved RGB/depth frames both use the
+   selected RGB dimensions, even when native depth has a different resolution.
+   Intrinsics are read from the active color profile. Preview labels show actual
+   frame dimensions. Changes persist in settings and take effect on **Apply and
+   reconnect**; save or cancel an active episode before changing resolution.
+   The depth preview uses a fixed 0–1.5 m color range; saved depth is not clipped.
+   RealSense runs in a separate spawned process. If startup produces no frame
+   within 15 seconds, or a running stream produces no complete RGB-D frame for
+   **RealSense frame stall timeout** seconds (10 by default), its worker is
+   stopped. Ordinary short frame gaps show **waiting for frames** and keep the
+   same pipeline open, allowing frames to resume without reconnecting. The SDK is
+   polled with non-throwing 100 ms waits; a single one-second gap is not fatal.
+   Other SDK errors stop the worker. The camera box shows the
+   failure; use **Settings → Apply and reconnect** to explicitly try again.
+   Automatic repeated RealSense startup attempts are disabled.
+   Shutdown allows five seconds for the SDK to release the camera before process
+   termination is attempted. A forced termination is reported explicitly; if a
+   subsequent reconnect still fails, unplug/replug the RealSense camera. Settings
+   reconnection waits for the previous worker to finish before starting another.
+3. **Reset grasp** commands the configured initial grasp and holds it for
+   `deployment.reset_seconds`. **Start rotation** runs/resumes the policy;
+   **Pause rotation** holds its last target. The plot shows URDF joint chains and
+   all 16 measured/target joint angles. Stale feedback pauses policy execution.
+   The status line counts late policy ticks (gaps exceeding three periods or
+   150 ms, whichever is larger) and feedback-loss pauses separately. Scheduling
+   gap warnings also appear in the terminal, at most once every five seconds.
+   The GUI can load another checkpoint while no episode is active; the replacement
+   starts paused and requires Reset. A failed load preserves the previous policy,
+   paused. Only run one deployment process against the hand at a time.
+4. Choose the output root and object folder name. **Start / resume collection**
+   creates the next unused episode number, or resumes the active episode.
+   **Pause collection** preserves it. Policy and recording controls are independent.
+   **Save episode** finalizes it; **Cancel episode** confirms deletion of only the
+   active unsaved episode. Existing episodes are never overwritten.
+
+Sensor settings, destination, and checkpoint changes are disabled during an
+episode. Closing with an active episode pauses recording and asks you to save or
+cancel first. Closing the GUI stops its publishers and leaves the last controller
+target held; it does not command the hand to open.
+
+## Synchronization
+
+Every sensor read and ROS joint callback receives a timestamp from the same host
+monotonic clock. Bounded buffers retain up to 90 samples per source. At up to
+`record_hz`, the synchronizer takes the slowest source's latest sample as its
+reference and picks the nearest unused sample from each required source. A frame
+is accepted only when the total timestamp range is at most `sync_tolerance_ms`
+and every sample is younger than `max_age_ms`. Otherwise recording waits and
+shows the missing source or excessive skew. Each accepted source sample is used
+only once. Resume discards samples from before the resume command. Disk I/O cannot
+block the policy worker; a slow disk reduces capture rate rather than accumulating
+an unbounded image queue.
+
+The RealSense SDK is imported and called only in its child process. This matters
+because the SDK 2.59.2 Python binding for `pipeline.start()` does not release the
+interpreter lock: placing it on another Python thread alone does not isolate the
+policy from a slow startup. See the [SDK pipeline bindings](https://github.com/realsenseai/librealsense/blob/v2.59.2/wrappers/python/pyrs_pipeline.cpp).
+Frames cross a fixed-size shared-memory mailbox whose reader never waits for the
+camera process's lock. A slow reader may skip intermediate camera frames; the
+original host capture timestamps are preserved, so delayed frames cannot appear
+fresh. The supervisor can terminate a process stuck in SDK startup, acquisition,
+alignment or shutdown without calling that SDK from the policy process.
+
+Missing RealSense frames prevent synchronized dataset samples; they do not gate
+policy ticks. Joint-feedback freshness checks remain unchanged. Process isolation
+does not fix electrical faults, shared USB controller stalls or system-wide CPU
+starvation; the timing counters help distinguish these from lost joint feedback.
+
+This is **software synchronization by host receipt time**, not hardware exposure
+synchronization. USB/driver buffering can offset receipt from exposure. Native
+RealSense color/depth timestamps, timestamp domains, frame numbers, and ROS header
+timestamps are also stored for diagnosis. DIGIT's API does not provide an exposure
+timestamp. Target joints are the last command published by this GUI when the joint
+sample arrived, with that command's host timestamp; external commands are not tracked.
+
+## Dataset layout and calibration
+
+```text
+<output>/<object>/<episode:02d>/
+  data.pkl
+  samples/<i>.json                  # per-source times, joints and command targets
+  allegro/<configured finger>/image/<i>.jpg
+  realsense/front/image/<i>.jpg
+  realsense/front/depth.npz          # depth: float32 [N,H,W], depth_scale: 1
+```
+
+This follows the simulator export's Feelsight folder and primary metadata layout,
+with a `capture` extension describing the hardware sources and unavailable fields.
+RealSense depth is **negative camera-z in meters**, with zero for invalid pixels,
+matching `scripts/dataset_collection/feelsight_writer.py`. `time` contains monotonic
+seconds since episode creation, retaining pause gaps. Joint arrays use physical
+index/middle/ring/thumb order; ROS thumb/index/middle/ring and policy orders are
+converted explicitly. `allegro.target_joint_state` records commands alongside
+`joint_state`. The coordinate frame is the stationary hand base, so `base_pose` is
+identity and `finger_poses` are URDF forward kinematics in that frame. They are
+model estimates, not independently tracked fingertip poses.
+
+Raw cameras do **not** supply object pose, object mesh, hand/object segmentation,
+tactile depth, or contact masks. Those image directories are absent, object poses
+are NaN, and the unavailable fields are listed in `capture.unavailable`. Unknown
+RealSense poses are also NaN; unknown DIGIT calibration is null. Consequently this
+raw capture requires calibration and label/depth preprocessing before use by a
+NeuralFeels loader that requires all simulator-export fields. Missing labels are
+never replaced by fabricated zero masks or identity camera/object poses.
+
+An optional calibration JSON file selected in Settings may contain:
+
+- `realsense_pose`: a rigid 4×4 **OpenGL camera-to-hand-base** transform. An OpenCV
+  camera-to-base transform converts by right-multiplying `diag(1,-1,-1,1)`.
+- `digit_info`: the existing Feelsight dictionary with `intrinsics`
+  (`w,h,fx,fy,cx,cy` for the saved portrait images), `depth_scale`, and `cam_dist`.
+  Supplying it records calibration; it does not reconstruct tactile depth.
+  Its width and height must match the selected DIGIT portrait resolution; switching
+  QVGA/VGA requires matching calibration or clearing the optional calibration path.
+
+RealSense color intrinsics and distortion coefficients come from the active SDK
+profile and are saved automatically. The RGB images are not undistorted. Camera
+handling follows the SDK's [align-depth-to-color example](https://github.com/realsenseai/librealsense/blob/master/wrappers/python/examples/align-depth2color.py)
+and [device configuration API](https://realsenseai.github.io/librealsense/python_docs/_generated/pyrealsense2.config.html).
+
+Images and temporary individual depth arrays are written as frames arrive. Saving
+packs depth using a disk-backed array so image memory does not grow with episode
+length. Small per-frame metadata remains in memory. During finalization disk space
+must accommodate the temporary depth stack and final archive as well as the raw
+depth frames (approximately three times the depth data). `data.pkl` is published
+only after the archive is complete. An interrupted episode keeps `.inprogress`,
+images, `depth_frames/*.npy`, and sample JSON journals for manual recovery; it is
+not automatically resumed or considered complete. Cancel removes that episode.
+
+## Validation
+
+```bash
+python -m unittest discover -s tests -p 'test_deployment_capture.py' -v
+python -m unittest discover -s tests -p 'test_deployment.py' -v
+python -m unittest discover -s tests -p 'test_realsense_process.py' -v
+```
+
+These cover timestamp matching, stale/missing streams, pause/resume, saved joint
+and depth conventions, episode isolation, failure cleanup, mocked RealSense
+alignment/selection, the existing deployment controller, and real spawned camera
+processes with simulated native hangs that hold Python's interpreter lock. Physical camera
+throughput and hand motion need validation on the connected deployment rig.

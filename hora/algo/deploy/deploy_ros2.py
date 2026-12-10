@@ -4,50 +4,51 @@
 # This software is licensed under the MIT License.
 # See the LICENSE file in the project root for full license text.
 
-# import os
 import time
-import signal
-# from typing import List, Optional
 
 import numpy as np
 import torch
 
-# one hand (right)
+# Single hand, with joint mapping selected from the configured hand asset.
 from hora.algo.deploy.robots.allegro_ros2 import start_allegro_io, stop_allegro_io
 
 from hora.algo.models.models import ActorCritic
 from hora.algo.models.running_mean_std import RunningMeanStd
-from hora.utils.misc import tprint
+from hora.algo.deploy.grasp_pose import GraspPoseSource
+from hora.algo.deploy.interactive import DeploymentHand, InteractiveDeployment
 
 
 # =========================================================
 # Conversion/rearrangement utility
 # =========================================================
 
-def _action_hora2allegro(actions):
-    if isinstance(actions, torch.Tensor):
-        if actions.dim() > 1:
-            actions = actions.view(-1)
-        cmd_act = actions.clone()
-        temp = actions[[4, 5, 6, 7]].clone()
-        cmd_act[[4, 5, 6, 7]] = actions[[8, 9, 10, 11]]
-        cmd_act[[12, 13, 14, 15]] = temp
-        cmd_act[[8, 9, 10, 11]] = actions[[12, 13, 14, 15]]
-        return cmd_act
-    else:
-        a = np.asarray(actions).flatten()
-        cmd = a.copy()
-        temp = a[[4, 5, 6, 7]].copy()
-        cmd[[4, 5, 6, 7]] = a[[8, 9, 10, 11]]
-        cmd[[12, 13, 14, 15]] = temp
-        cmd[[8, 9, 10, 11]] = a[[12, 13, 14, 15]]
-        return cmd
+def _action_hora2allegro(actions, side="right"):
+    # Finger-major simulation order: joint_0..3, joint_12..15, joint_4..7, joint_8..11.
+    # On the LEFT hand, joint_0..3 are the physical ring finger and joint_8..11
+    # are the physical index finger (confirmed by their URDF origins and axes).
+    # Output is physical index, middle, ring, thumb for either hand.
+    fingers = {"right": (0, 2, 3, 1), "left": (3, 2, 0, 1)}[side]
+    indices = [4 * finger + joint for finger in fingers for joint in range(4)]
+    values = actions.reshape(-1) if isinstance(actions, torch.Tensor) else np.asarray(actions).reshape(-1)
+    return values[indices]
 
 
-def _obs_allegro2hora(o):
+def _obs_allegro2hora(o, side="right"):
     # allegro: index - middle - ring - thumb
-    # hora   : index, thumb, middle, ring
-    return np.concatenate([o[0:4], o[12:16], o[4:8], o[8:12]]).astype(np.float64)
+    # simulation finger-major: index/thumb/middle/ring (right), ring/thumb/middle/index (left)
+    fingers = {"right": (0, 3, 1, 2), "left": (2, 3, 1, 0)}[side]
+    return np.concatenate([o[4 * finger:4 * finger + 4] for finger in fingers]).astype(np.float64)
+
+
+def _configured_hand_side(config):
+    side = config.get("deployment", {}).get("hand_side")
+    if side is None:
+        task = config["task"]
+        asset = task["env"].get("asset", {}).get("handAsset", "")
+        side = "left" if "left" in str(asset).lower() or str(task.get("name", "")).startswith("Left") else "right"
+    if side not in ("left", "right"):
+        raise ValueError("deployment.hand_side must be left, right, or null (infer from task)")
+    return side
 
 
 def _reorder_imrt2timr(imrt):
@@ -80,7 +81,10 @@ def _hora_sim_swap(x):
 # =========================================================
 
 class HardwarePlayer:
-    def __init__(self, hz: float = 20.0, device: str = "cuda"):
+    def __init__(self, hz: float = 20.0, device: str = "cuda", config=None):
+        self.config = config
+        self.pose_source = GraspPoseSource(config)
+        self.side = _configured_hand_side(config)
         torch.set_grad_enabled(False)
         self.hz = float(hz)
         self.device = device
@@ -117,14 +121,6 @@ class HardwarePlayer:
              0.4700, 1.6100, 1.7090, 1.6180,      # Middle
              0.4700, 1.6100, 1.7090, 1.6180,      # Ring
         ], dtype=torch.float32, device=self.device)
-
-        # poses
-        self.init_pose = [
-            0.0627, 1.2923, 0.3383, 0.1088,
-            0.0724, 1.1983, 0.1551, 0.1499,
-            0.1343, 1.1736, 0.5355, 0.2164,
-            1.1202, 1.1374, 0.8535, -0.0852,
-        ]
 
         # state
         self.action_scale = 1.0 / 24.0
@@ -191,13 +187,13 @@ class HardwarePlayer:
         action = torch.clamp(self.model.act_inference(input_dict), -1.0, 1.0)
 
         # 3) update target (model outputs sim order; the rest of this class works in
-        #    hora order, same as `allegro_dof_lower/upper` and `init_pose` below)
+        #    hora order, same as `allegro_dof_lower/upper` and the sampled initial pose)
         action_hora = _hora_sim_swap(action)
         self._pre_physics_step(action_hora)
 
         # 4) publish command (convert when sending to CPU only)
         cmd = self.cur_target.detach().to("cpu").numpy()[0]
-        ros1 = _action_hora2allegro(cmd)
+        ros1 = _action_hora2allegro(cmd, self.side)
         ros2 = _reorder_imrt2timr(ros1)
         self.allegro.command_joint_position(ros2)
 
@@ -205,7 +201,7 @@ class HardwarePlayer:
         q_pos = self.allegro.poll_joint_position(wait=False, timeout=0.0)
         if q_pos is not None:
             ros1_q = _reorder_timr2imrt(q_pos)
-            hora_q = _obs_allegro2hora(ros1_q)
+            hora_q = _obs_allegro2hora(ros1_q, self.side)
             obs_q = torch.from_numpy(hora_q.astype(np.float32)).to(self.device)
             self._last_obs_q = obs_q
         else:
@@ -228,87 +224,21 @@ class HardwarePlayer:
 
     # ---------- deploy ----------
     def deploy(self):
-
-        run_start_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        print(f"🧠 Starting HardwarePlayer deployment at {run_start_time}...")
-
-        # Start ROS2 I/O (background executor)
-        self.allegro = start_allegro_io(side='right')
-
-        # Warm-up (blocking) — settle hardware
-        warmup = int(self.hz * 4)
-        for t in range(warmup):
-            tprint(f"setup {t} / {warmup}")
-            pose = _reorder_imrt2timr(np.array(self.init_pose, dtype=np.float64))
-            self.allegro.command_joint_position(pose)
-            time.sleep(1.0 / self.hz)
-
-        # First observation (blocking once — initialization stability)
-        q_pos = self.allegro.poll_joint_position(wait=True, timeout=5.0)
-        if q_pos is None:
-            print("❌ failed to read joint state.")
-            stop_allegro_io(self.allegro)
-            return
-
-        ros1_q = _reorder_timr2imrt(q_pos)
-        hora_q = _obs_allegro2hora(ros1_q)
-        obs_q = torch.from_numpy(hora_q.astype(np.float32)).to(self.device)
-        self._last_obs_q = obs_q
-
-        # Initialize buffers (in sim order — these feed the model, same as _post_physics_step)
-        cur_obs_buf = self._unscale(obs_q, self.allegro_dof_lower, self.allegro_dof_upper)[None]
-        self.prev_target = obs_q[None]
-        cur_obs_buf_sim = _hora_sim_swap(cur_obs_buf)
-        prev_target_sim = _hora_sim_swap(self.prev_target)
-        for i in range(3):
-            self.obs_buf[:, i*32:i*32+16] = cur_obs_buf_sim
-            self.obs_buf[:, i*32+16:i*32+32] = prev_target_sim
-        self.proprio_hist_buf[:, :, :16] = cur_obs_buf_sim
-        self.proprio_hist_buf[:, :, 16:32] = prev_target_sim
-
-        # Register Timer (accurate frequency)
-        period = 1.0 / self.hz
-        self.timer = self.allegro.create_timer(period, self._control_step)
-        print(f"Deployment started (timer-based {self.hz:.1f} Hz). Ctrl+C to stop.")
-
-        # Main thread: signal handling + keep alive
-        interrupted = False
-
-        def _sigint(_sig, _frm):
-            nonlocal interrupted
-            interrupted = True
-        signal.signal(signal.SIGINT, _sigint)
-
+        print(f"Single-hand deployment: {self.side} hand joint mapping.")
+        self.allegro = start_allegro_io(side=self.side)
         try:
-            while not interrupted:
-                time.sleep(0.2)
+            hand = DeploymentHand(
+                self, self.allegro, self.pose_source,
+                lambda q: _obs_allegro2hora(_reorder_timr2imrt(q), self.side),
+                lambda q: _reorder_imrt2timr(_action_hora2allegro(q, self.side)),
+                lambda q: _obs_allegro2hora(q, self.side),
+            )
+            InteractiveDeployment(
+                self, [hand], self.config.get("deployment", {}).get("reset_seconds", 4.0),
+            ).run()
         finally:
-            try:
-                if self.timer is not None:
-                    self.timer.cancel()
-            except Exception:
-                pass
-            try:
-                self.allegro.go_safe()
-            except Exception:
-                pass
             stop_allegro_io(self.allegro)
-            print("🧠 Deployment stopped cleanly.")
-
-            run_end_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-
-            # Calculate elapsed time more clearly (HH:MM:SS) using the start/end timestamps
-            fmt = "%Y-%m-%d %H:%M:%S"
-            try:
-                t0 = time.mktime(time.strptime(run_start_time, fmt))
-                t1 = time.mktime(time.strptime(run_end_time, fmt))
-                elapsed = int(round(t1 - t0))
-                hrs, rem = divmod(elapsed, 3600)
-                mins, secs = divmod(rem, 60)
-                print(f"🧠 Total Running Time: {hrs:02d}:{mins:02d}:{secs:02d}")
-            except Exception:
-                # Fallback: print raw start/end strings if parsing fails
-                print(f"🔥 Run started at {run_start_time}, ended at {run_end_time}")
+            print("Deployment stopped.")
 
     # ---------- checkpoint ----------
     def restore(self, fn):
@@ -322,8 +252,4 @@ class HardwarePlayer:
 # Execution example
 # =========================================================
 if __name__ == "__main__":
-    # Example: If CUDA is not available, change device to "cpu"
-    agent = HardwarePlayer(hz=20.0, device="cuda" if torch.cuda.is_available() else "cpu")
-    # Load checkpoint if necessary
-    # agent.restore("/path/to/checkpoint.pth")
-    agent.deploy()
+    raise SystemExit("Launch with python run.py task=<task> checkpoint=<checkpoint.pth>")

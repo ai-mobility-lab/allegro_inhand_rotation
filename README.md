@@ -471,12 +471,55 @@ ros2 launch allegro_hand_bringup allegro_hand_duo.launch.py
 
 **단일 손:**
 
-이전 학습 예제에서 `RightAllegroHandHora`를 사용했으므로, 배포 스크립트는 기본적으로 해당 디렉터리에서 로드합니다:
+배포 스크립트는 기본적으로 `LeftAllegroHandDigitContactHora` 체크포인트와 태스크 설정을 로드합니다:
 
 ```bash
 scripts/deploy_one_hand.sh my_experiment
-# 로드 경로: outputs/RightAllegroHandHora/my_experiment/stage2_nn/best.pth
+# 로드 경로: outputs/LeftAllegroHandDigitContactHora/my_experiment/stage2_nn/best.pth
 ```
+
+Deployment samples the initial joint pose from
+`cache/<object_type>/<grasp_cache_name>_grasp_50k_s<scale>.npy`, using the selected
+task's `env.object.type`, `env.grasp_cache_name`, and `env.baseObjScale`. If set,
+`env.grasp_cache_object_type` selects the cache object instead. The physical
+object uses this one scale even when training randomizes scale. Cache joint
+positions are converted from IsaacLab order; the cached object pose is not
+commanded to hardware. Missing or invalid caches fail before ROS starts.
+
+Set overrides in the `deployment` section of `configs/config.yaml`, or pass them
+through the single-hand launcher:
+
+```bash
+scripts/deploy_one_hand.sh my_experiment \
+  deployment.object_type=ycb_014_lemon deployment.object_scale=0.8
+```
+
+To use a fixed pose instead of sampling, set `deployment.initial_pose` to 16
+joint angles in radians, grouped as **index, middle, ring, thumb**, four joints
+per finger. This preserves the previous hardcoded pose convention. Set it to
+`null` to sample caches again. `deployment.grasp_cache_root` and
+`deployment.grasp_cache_name` can override the cache location and prefix.
+Two-hand deployment supports overrides under `deployment.right` and
+`deployment.left`, defaulting to the `allegro_right` and `allegro_left` prefixes.
+Single-hand deployment infers `deployment.hand_side` from the task/hand asset;
+an explicit `left` or `right` overrides this selection. Left-hand conversion
+accounts for the simulation and ROS models naming the two outer fingers oppositely,
+for both cached poses and policy commands/observations.
+
+The hand commands the full initial grasp immediately and repeats that target for
+`deployment.reset_seconds` (default: 4 seconds), then holds and waits for input.
+Type a command and press Enter; controls apply to both hands together in two-hand mode:
+
+| Command | Behavior |
+| --- | --- |
+| Enter, `start`, `resume` | Start rotation once the grasp is ready, or resume after stopping. |
+| `stop`, `pause` | Stop policy updates and keep publishing the current joint targets. |
+| `reset` | Sample another grasp (or reuse the configured fixed pose), move to it, clear policy history, and wait again. |
+| `quit`, Ctrl+C | Exit deployment using the existing safe-pose shutdown. |
+
+Stopping during initialization holds the current target; `resume` finishes the
+initialization and waits again before rotation. Start commands received during
+setup do not queue an automatic rotation start. Terminal EOF also exits.
 
 <p align="center">
   <img src="./materials/hw_deploy.gif" width="60%" />
@@ -506,6 +549,6 @@ scripts/deploy_two_hands.sh my_experiment
 
 - [Haozhi Qi](https://haozhi.io/hora/)의 원본 작업 (HORA, © 2022)
 - [**Wonik Robotics**](https://github.com/Wonikrobotics-git)의 수정 및 통합 (© 2025)
-- 추가 기여 (Isaac Lab 이식, DIGIT 촉각 손, 데이터셋 수집 도구) (© 2025)
+- 추가 기여 (Isaac Lab 이식, DIGIT 촉각 손, 데이터셋 수집 도구) (© 2026)
 
 서드파티 소프트웨어/에셋 관련 고지(IsaacGymEnvs, rl_games, YCB object set, Isaac Gym, allegro_hand_ros2)를 포함한 전체 라이선스 텍스트는 [LICENSE](./LICENSE) 파일에서 확인할 수 있습니다.

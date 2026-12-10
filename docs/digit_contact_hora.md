@@ -72,6 +72,56 @@ Logged means: `fingertip_friction_force`,
 
 ## Training
 
+### Antipodal penalty
+
+`env.reward.antipodalPenaltyScale` adds a continuous penalty at each control step
+for the thumb-middle and index-ring pairs. Its default is `-1.0`; set it to
+`0.0` to disable it, or a more negative value to increase its weight. Saved
+configs without this setting retain their previous behavior (disabled).
+
+Each pair uses the object-filtered average contact positions `p_a`, `p_b`
+and normalized inward object normals `n_a`, `n_b`, estimated by negating the
+normal forces acting on the pads. With `d = normalize(p_b - p_a)`, it passes if:
+
+```text
+dot(n_a, d) >= cos(10 degrees) AND dot(n_b, -d) >= cos(10 degrees)
+```
+
+This follows the [collinear antipodal geometry](https://manipulation.mit.edu/clutter.html)
+with a configurable `env.antipodal.angleToleranceDeg` (default 10 degrees).
+Both contacts must have finite positions/forces, normal-force magnitudes
+strictly above `env.antipodal.minContactForce` (default 0.01 N), and contact
+positions separated by more than 1 micrometer. Missing contacts fail.
+This is a pad-level approximation using average positions and resultant normal
+forces, rather than a test of every individual contact in a contact patch.
+
+The worse-aligned endpoint determines each pair's cost, and the better pair
+determines the environment's cost:
+
+```text
+alignment_pair = min(dot(n_a, d), dot(n_b, -d))
+cost_pair = clamp((cos(tolerance) - alignment_pair) / cos(tolerance), 0, 1)
+cost = min(cost_thumb_middle, cost_index_ring)
+reward = antipodalPenaltyScale * cost
+```
+
+The added reward is **zero when either pair passes**. For valid contacts,
+the cost rises continuously with cosine alignment error outside the tolerance,
+reaching one when the worse endpoint is at least 90 degrees from its intended
+direction. An invalid, weak, or coincident contact makes its pair's cost one;
+these contact-validity gates remain discrete. With the default scale, reward
+ranges from `-1` to `0`, independent of rotation speed. The satisfaction metrics
+remain binary diagnostics. Contact-position tracking is enabled when this
+penalty or the grasp-quality reward is enabled. Logged batch means are
+`antipodal_penalty`, `antipodal_satisfied`, `antipodal_satisfied_thumb_middle`,
+and `antipodal_satisfied_index_ring`.
+
+```bash
+bash scripts/train_s1.sh 0 42 antipodal_run \
+  task.env.reward.antipodalPenaltyScale=-1.0 \
+  task.env.antipodal.angleToleranceDeg=10.0
+```
+
 ### Grasp-quality experiment
 
 The optional `env.reward.graspQualityRewardScale` adds the grasp-quality prior
@@ -99,7 +149,7 @@ not save environment state. No rotation multiplier or object-size normalization
 is applied. The paper does not specify a numerical outer weight; the experiment
 below uses `graspQualityRewardScale=1.0`. Its default is zero for compatibility.
 
-Contact positions are tracked only when the term is enabled. Privileged force
+Contact positions are tracked when this term or the antipodal penalty is enabled. Privileged force
 observations and physical friction remain enabled when their reward scales
 are zero. Logged means include `grasp_quality`, `grasp_quality_reward`,
 `grasp_quality_contact_count`, `grasp_quality_scale`, and

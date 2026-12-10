@@ -9,7 +9,6 @@ Two-hands deployment script for Allegro hands (left + right)
 Based on deploy_ros2.py but extended for bimanual control
 """
 import time
-import signal
 
 import numpy as np
 import torch
@@ -19,7 +18,8 @@ from hora.algo.deploy.robots.allegro_ros2 import start_allegro_ios, stop_allegro
 
 from hora.algo.models.models import ActorCritic
 from hora.algo.models.running_mean_std import RunningMeanStd
-from hora.utils.misc import tprint
+from hora.algo.deploy.grasp_pose import GraspPoseSource
+from hora.algo.deploy.interactive import DeploymentHand, InteractiveDeployment
 
 
 # =========================================================
@@ -133,7 +133,9 @@ class HardwarePlayerTwoHands:
     Two-hands hardware player for bimanual Allegro hand control.
     Uses the same single-hand model independently for each hand.
     """
-    def __init__(self, hz: float = 20.0, device: str = "cuda", debug: bool = False):
+    def __init__(self, hz: float = 20.0, device: str = "cuda", debug: bool = False, config=None):
+        self.config = config
+        self.pose_sources = {side: GraspPoseSource(config, side) for side in ("right", "left")}
         torch.set_grad_enabled(False)
         self.hz = float(hz)
         self.device = device
@@ -192,14 +194,6 @@ class HardwarePlayerTwoHands:
              0.4700, 1.6100, 1.7090, 1.6180,      # Middle
              0.4700, 1.6100, 1.7090, 1.6180,      # Ring
         ], dtype=torch.float32, device=self.device)
-
-        # Initial poses (same for both hands)
-        self.init_pose = [
-            0.0627, 1.2923, 0.3383, 0.1088,
-            0.0724, 1.1983, 0.1551, 0.1499,
-            0.1343, 1.1736, 0.5355, 0.2164,
-            1.1202, 1.1374, 0.8535, -0.0852,
-        ]
 
         # State (separate for each hand)
         self.action_scale = 1.0 / 24.0
@@ -271,7 +265,7 @@ class HardwarePlayerTwoHands:
         action_right = torch.clamp(self.model_right.act_inference(input_dict_right), -1.0, 1.0)
 
         # 3) Update target (model outputs sim order; the rest of this class works in
-        #    hora order, same as `allegro_dof_lower/upper` and `init_pose` below)
+        #    hora order, same as `allegro_dof_lower/upper` and the sampled initial pose)
         action_right_hora = _hora_sim_swap(action_right)
         self.cur_target_right = self._pre_physics_step_single(action_right_hora, self.prev_target_right)
         self.prev_target_right = self.cur_target_right
@@ -288,7 +282,7 @@ class HardwarePlayerTwoHands:
         action_left = torch.clamp(self.model_left.act_inference(input_dict_left), -1.0, 1.0)
 
         # 3) Update target (model outputs sim order; the rest of this class works in
-        #    hora order, same as `allegro_dof_lower/upper` and `init_pose` below)
+        #    hora order, same as `allegro_dof_lower/upper` and the sampled initial pose)
         action_left_hora = _hora_sim_swap(action_left)
         self.cur_target_left = self._pre_physics_step_single(action_left_hora, self.prev_target_left)
         self.prev_target_left = self.cur_target_left
@@ -359,108 +353,26 @@ class HardwarePlayerTwoHands:
 
     # ---------- deploy ----------
     def deploy(self):
-        run_start_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-        print(f"🧠🧠 Starting Two-Hands HardwarePlayer deployment at {run_start_time}...")
-
-        # Start ROS2 I/O for both hands
         self.allegro_ios = start_allegro_ios(sides=("right", "left"))
-
-        # Warmup - settle hardware for both hands
-        warmup = int(self.hz * 4)
-        for t in range(warmup):
-            tprint(f"setup {t} / {warmup}")
-            pose = _reorder_imrt2timr(np.array(self.init_pose, dtype=np.float64))
-            self.allegro_ios["right"].command_joint_position(pose)
-            self.allegro_ios["left"].command_joint_position(pose)
-            time.sleep(1.0 / self.hz)
-
-        # First observation (blocking) - initialization stability
-        q_pos_right = self.allegro_ios["right"].poll_joint_position(wait=True, timeout=5.0)
-        q_pos_left = self.allegro_ios["left"].poll_joint_position(wait=True, timeout=5.0)
-
-        if q_pos_right is None or q_pos_left is None:
-            print("❌ Failed to read joint state from one or both hands.")
-            stop_allegro_ios(self.allegro_ios)
-            return
-
-        # Convert to hora format for right hand
-        ros1_q_right = _reorder_timr2imrt(q_pos_right)
-        hora_q_right = _obs_allegro2hora_right(ros1_q_right)
-        obs_q_right = torch.from_numpy(hora_q_right.astype(np.float32)).to(self.device)
-        self._last_obs_q_right = obs_q_right
-
-        # Convert to hora format for left hand
-        ros1_q_left = _reorder_timr2imrt(q_pos_left)
-        hora_q_left = _obs_allegro2hora_left(ros1_q_left)
-        obs_q_left = torch.from_numpy(hora_q_left.astype(np.float32)).to(self.device)
-        self._last_obs_q_left = obs_q_left
-
-        # Initialize buffers for right hand (in sim order — these feed the model,
-        # same as _post_physics_step_single)
-        cur_obs_buf_right = self._unscale(obs_q_right, self.allegro_dof_lower, self.allegro_dof_upper)[None]
-        self.prev_target_right = obs_q_right[None]
-        cur_obs_buf_right_sim = _hora_sim_swap(cur_obs_buf_right)
-        prev_target_right_sim = _hora_sim_swap(self.prev_target_right)
-        for i in range(3):
-            self.obs_buf_right[:, i*32:i*32+16] = cur_obs_buf_right_sim
-            self.obs_buf_right[:, i*32+16:i*32+32] = prev_target_right_sim
-        self.proprio_hist_buf_right[:, :, :16] = cur_obs_buf_right_sim
-        self.proprio_hist_buf_right[:, :, 16:32] = prev_target_right_sim
-
-        # Initialize buffers for left hand (in sim order)
-        cur_obs_buf_left = self._unscale(obs_q_left, self.allegro_dof_lower, self.allegro_dof_upper)[None]
-        self.prev_target_left = obs_q_left[None]
-        cur_obs_buf_left_sim = _hora_sim_swap(cur_obs_buf_left)
-        prev_target_left_sim = _hora_sim_swap(self.prev_target_left)
-        for i in range(3):
-            self.obs_buf_left[:, i*32:i*32+16] = cur_obs_buf_left_sim
-            self.obs_buf_left[:, i*32+16:i*32+32] = prev_target_left_sim
-        self.proprio_hist_buf_left[:, :, :16] = cur_obs_buf_left_sim
-        self.proprio_hist_buf_left[:, :, 16:32] = prev_target_left_sim
-
-        # Register timer (we can use either hand's node for timer)
-        period = 1.0 / self.hz
-        self.timer = self.allegro_ios["right"].create_timer(period, self._control_step)
-        print(f"Deployment started (timer-based {self.hz:.1f} Hz, TWO HANDS). Ctrl+C to stop.")
-
-        # Main thread: signal handling + keep alive
-        interrupted = False
-
-        def _sigint(_sig, _frm):
-            nonlocal interrupted
-            interrupted = True
-        signal.signal(signal.SIGINT, _sigint)
-
         try:
-            while not interrupted:
-                time.sleep(0.2)
+            hands = [
+                DeploymentHand(
+                    self, self.allegro_ios[side], self.pose_sources[side],
+                    lambda q, convert=from_allegro: convert(_reorder_timr2imrt(q)),
+                    lambda q, convert=to_allegro: _reorder_imrt2timr(convert(q)),
+                    from_allegro, suffix="_" + side,
+                )
+                for side, from_allegro, to_allegro in (
+                    ("right", _obs_allegro2hora_right, _action_hora2allegro_right),
+                    ("left", _obs_allegro2hora_left, _action_hora2allegro_left),
+                )
+            ]
+            InteractiveDeployment(
+                self, hands, self.config.get("deployment", {}).get("reset_seconds", 4.0),
+            ).run()
         finally:
-            try:
-                if self.timer is not None:
-                    self.timer.cancel()
-            except Exception:
-                pass
-            try:
-                self.allegro_ios["right"].go_safe()
-                self.allegro_ios["left"].go_safe()
-            except Exception:
-                pass
             stop_allegro_ios(self.allegro_ios)
-            print("🧠🧠 Two-Hands Deployment stopped cleanly.")
-
-            run_end_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-
-            # Calculate elapsed time
-            fmt = "%Y-%m-%d %H:%M:%S"
-            try:
-                t0 = time.mktime(time.strptime(run_start_time, fmt))
-                t1 = time.mktime(time.strptime(run_end_time, fmt))
-                elapsed = int(round(t1 - t0))
-                hrs, rem = divmod(elapsed, 3600)
-                mins, secs = divmod(rem, 60)
-                print(f"🧠🧠 Total Running Time: {hrs:02d}:{mins:02d}:{secs:02d}")
-            except Exception:
-                print(f"🔥 Run started at {run_start_time}, ended at {run_end_time}")
+            print("Two-hand deployment stopped.")
 
     # ---------- checkpoint ----------
     def restore(self, checkpoint_right, checkpoint_left=None):
@@ -501,6 +413,7 @@ class HardwarePlayerTwoHands:
 # =========================================================
 if __name__ == "__main__":
     import argparse
+    from omegaconf import OmegaConf
 
     parser = argparse.ArgumentParser(description="Two-Hands Allegro Hand Deployment")
     parser.add_argument("--checkpoint-right", type=str, required=True,
@@ -514,6 +427,9 @@ if __name__ == "__main__":
     parser.add_argument("--debug", action="store_true",
                         help="Enable debug output")
 
+    parser.add_argument("--config", required=True,
+                        help="Resolved YAML configuration containing task.env and optional deployment settings")
+
     args = parser.parse_args()
 
     # Auto-detect device if not specified
@@ -523,7 +439,8 @@ if __name__ == "__main__":
         device = args.device
 
     # Create agent for two hands
-    agent = HardwarePlayerTwoHands(hz=args.hz, device=device, debug=args.debug)
+    agent = HardwarePlayerTwoHands(hz=args.hz, device=device, debug=args.debug,
+                                   config=OmegaConf.load(args.config))
 
     # Load checkpoints
     agent.restore(args.checkpoint_right, args.checkpoint_left)

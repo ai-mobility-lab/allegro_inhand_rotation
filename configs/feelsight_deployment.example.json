@@ -1,0 +1,21 @@
+{
+  "checkpoint": "outputs/LeftAllegroHandDigitContactHora/cylinder_gq_10_1/stage2_nn/best.pth",
+  "output_dir": "data/feelsight_real",
+  "object_name": "ycb_016_pear",
+  "digits": {
+    "index": "",
+    "middle": "",
+    "ring": "",
+    "thumb": ""
+  },
+  "realsense_enabled": true,
+  "realsense_serial": "",
+  "digit_resolution": "QVGA",
+  "realsense_rgb_resolution": "640x480",
+  "realsense_depth_resolution": "640x480",
+  "realsense_frame_timeout_s": 10.0,
+  "record_hz": 20.0,
+  "sync_tolerance_ms": 50.0,
+  "max_age_ms": 250.0,
+  "calibration_file": ""
+}

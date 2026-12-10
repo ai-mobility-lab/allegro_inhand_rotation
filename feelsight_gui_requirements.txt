@@ -1,0 +1,9 @@
+# Add these to the existing ROS2 / PyTorch deployment environment.
+numpy
+scipy
+Pillow>=9.1
+matplotlib>=3.5
+hydra-core>=1.3
+pyrealsense2
+# Install digit-interface from the sibling checkout; see the GUI documentation.
+# Tk is supplied by the Python/OS installation, not pip.

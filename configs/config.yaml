@@ -20,6 +20,29 @@ test: False
 # used to set checkpoint path
 checkpoint: ''
 
+# Hardware deployment (run.py). Null values use the selected task's settings.
+deployment:
+  hand_side: null  # single hand: infer from task/hand asset; override with left or right
+  # Optional 16 joint angles in radians: index, middle, ring, thumb (four each).
+  # When null, sample an IsaacLab grasp cache on startup and each reset.
+  initial_pose: null
+  grasp_cache_root: cache  # relative to repository root, or an absolute path
+  object_type: null       # task.env.grasp_cache_object_type or task.env.object.type
+  grasp_cache_name: null  # task.env.grasp_cache_name
+  object_scale: null      # task.env.baseObjScale (fixed physical object scale)
+  reset_seconds: 4.0      # hold the full initial grasp target, then wait for input
+  # Two-hand overrides. Non-null values override the shared settings above.
+  right:
+    initial_pose: null
+    grasp_cache_name: allegro_right
+    object_type: null
+    object_scale: null
+  left:
+    initial_pose: null
+    grasp_cache_name: allegro_left
+    object_type: null
+    object_scale: null
+
 # disables rendering
 headless: False
 
