@@ -167,6 +167,32 @@ converted explicitly. `allegro.target_joint_state` records commands alongside
 identity and `finger_poses` are URDF forward kinematics in that frame. They are
 model estimates, not independently tracked fingertip poses.
 
+![Allegro hand joint-and-link diagram with hand-base axes, OpenGL camera axes, and a camera viewing pyramid](images/hand_camera_coordinate_frames.png)
+
+The diagram uses joint positions from the default
+[`allegro_digit_left_custom.urdf`](../assets/allegro/allegro_digit_left_custom.urdf).
+The posture and camera placement are illustrative, not a measured calibration.
+Frame **B** is the URDF's `base_link`, near the middle finger's base joint at the
+top of the palm. That joint (`joint_4_0`) is at `(0, 0, 0.0007)` meters in B, so
+the base origin is 0.7 mm below it along Z. In this hand model, +X points out of
+the palm toward the grasping side, +Y across the palm toward the side opposite
+the thumb, and +Z toward the extended fingers.
+
+Frame **C** is the RealSense color-camera optical frame, using **OpenGL axes**:
++X points image-right, +Y image-up, and **−Z is the viewing direction**. Depth
+is aligned to color, so calibrate this optical frame relative to `base_link`.
+The stored transform `T_BC` maps camera coordinates into hand-base coordinates:
+
+```text
+p_B = R_BC @ p_C + t_BC
+```
+
+Here `t_BC` is the camera origin's position in B (meters), and the columns of
+`R_BC` are the camera axes expressed in B. If calibration supplies the reverse
+transform (hand base to camera), invert it before supplying `realsense_pose`.
+The recorder repeats the supplied pose for every frame, so the camera must
+remain fixed relative to the hand base during recording.
+
 Raw cameras do **not** supply object pose, object mesh, hand/object segmentation,
 tactile depth, or contact masks. Those image directories are absent, object poses
 are NaN, and the unavailable fields are listed in `capture.unavailable`. Unknown

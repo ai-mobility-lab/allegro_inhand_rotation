@@ -52,7 +52,7 @@ def fit_image(canvas: np.ndarray, image: np.ndarray, x: int, y: int, width: int,
 
 
 def render_video(episode: Path, output: Path, fps: float, width: int) -> None:
-    streams = [episode / "realsense" / "front" / "image"]
+    streams = [episode / "realsense" / "back" / "image"]
     streams += [episode / "allegro" / finger / "image" for finger in FINGER_NAMES]
     counts = [frame_count(stream) for stream in streams]
     if len(set(counts)) != 1:

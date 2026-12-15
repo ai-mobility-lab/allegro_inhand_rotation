@@ -100,6 +100,8 @@ def _make_mesh_materials_opaque(converter: sim_utils.MeshConverter) -> None:
 # properties are available."
 _ELASTOMER_COMPLIANT_CONTACT_STIFFNESS = 100.0
 _ELASTOMER_COMPLIANT_CONTACT_DAMPING = 10.0
+# _ELASTOMER_COMPLIANT_CONTACT_STIFFNESS = 200.0
+# _ELASTOMER_COMPLIANT_CONTACT_DAMPING = 0.1
 
 
 @clone
