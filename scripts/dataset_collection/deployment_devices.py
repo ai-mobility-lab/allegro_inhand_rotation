@@ -99,6 +99,7 @@ the configured initial grasp. Pause holds the last target, as terminal deploymen
         self.quit = False
         self.status = "Loading deployment…"
         self.checkpoint = ""
+        self.config_path = ""
         self.loading = False
         self.ready = False
         self.late_ticks = 0
@@ -114,7 +115,7 @@ the configured initial grasp. Pause holds the last target, as terminal deploymen
             self.loading = True
         self.commands.put((command, value))
 
-    def connect(self):
+    def connect(self, config=None):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from hora.algo.deploy.robots.allegro_ros2 import AllegroHandIO
@@ -163,7 +164,7 @@ the configured initial grasp. Pause holds the last target, as terminal deploymen
         if not rclpy.ok():
             rclpy.init()
             self.owns_ros = True
-        self.io = TimestampedIO(side=_configured_hand_side(self.config), use_side_prefix=False)
+        self.io = TimestampedIO(side=_configured_hand_side(self.config if config is None else config), use_side_prefix=False)
         self.executor = SingleThreadedExecutor()
         self.executor.add_node(self.io)
         self.ros_thread = threading.Thread(target=self.executor.spin, daemon=True, name="allegro-ros")
@@ -173,40 +174,49 @@ the configured initial grasp. Pause holds the last target, as terminal deploymen
         sample = self.bus.latest("joint")
         return sample is not None and time.monotonic()-sample.timestamp <= self.max_age
 
-    def load(self, path):
+    def load(self, path, config=None, config_path=""):
         from pathlib import Path
         from hora.algo.deploy.deploy_ros2 import (
             HardwarePlayer, _obs_allegro2hora, _reorder_timr2imrt,
-            _reorder_imrt2timr, _action_hora2allegro,
+            _reorder_imrt2timr, _action_hora2allegro, _configured_hand_side,
         )
         from hora.algo.deploy.interactive import DeploymentHand, InteractiveDeployment
         if self.session is not None:
             self.session.command("pause")
         if not Path(path).is_file():
             raise FileNotFoundError(f"Checkpoint not found: {path}")
+        config = self.config if config is None else config
+        if self.io is not None and _configured_hand_side(config) != _configured_hand_side(self.config):
+            raise ValueError("Changing hand side requires restarting the GUI with the new checkpoint")
         # Build a candidate so a failed load cannot corrupt the current policy.
-        player = HardwarePlayer(hz=self.hz, device=self.device, config=self.config)
+        device = config.get("rl_device", self.device)
+        player = HardwarePlayer(hz=self.hz, device=device, config=config)
         player.restore(path)
         if self.io is None:
-            self.connect()
+            self.connect(config)
         player.allegro = self.io
         side = player.side
         hand = DeploymentHand(player, self.io, player.pose_source,
             lambda q: _obs_allegro2hora(_reorder_timr2imrt(q), side),
             lambda q: _reorder_imrt2timr(_action_hora2allegro(q, side)),
             lambda q: _obs_allegro2hora(q, side))
-        self.session = InteractiveDeployment(player, [hand], self.config.deployment.reset_seconds)
+        session = InteractiveDeployment(player, [hand], config.deployment.reset_seconds)
+        self.session = session
+        self.config, self.config_path, self.device = config, str(config_path), device
         self.ready = False
         self.checkpoint = str(Path(path).resolve())
         self.status = "Checkpoint loaded — Reset to initialize the grasp"
-        self.events.put(("info", self.status))
+        self.events.put(("info", f"{self.status} · Config: {self.config_path}" if self.config_path else self.status))
 
     def handle(self, command, value):
         if command == "close":
             self.quit = True
         elif command == "load":
             try:
-                self.load(value)
+                if isinstance(value, dict):
+                    self.load(**value)
+                else:
+                    self.load(value)
             finally:
                 self.loading = False
         elif command == "pause":

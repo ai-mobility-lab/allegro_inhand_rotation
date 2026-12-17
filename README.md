@@ -4,7 +4,7 @@
 
 [IsaacGym → IsaacLab 설정 호환성 및 마이그레이션](docs/isaaclab_config_compatibility.md)
 
-:rocket: deployment policy로 feelsight dataset을 수집하는 GUI 제작 중 (2026-12-10)  
+:rocket: deployment policy로 feelsight dataset을 수집하는 GUI 초안 완성 (2026-12-16)  
 :rocket: antipodal grasp penalty 추가 (2026-12-10)  
 :rocket: ycb_014_lemon의 grasp cache 생성을 위한 canonical pose 설정 (2026-12-09)  
 :rocket: deployment 코드 변경 (2026-12-09)  

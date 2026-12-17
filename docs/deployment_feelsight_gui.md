@@ -38,8 +38,26 @@ python scripts/collect_deployment_feelsight_gui.py \
 Reset uses the same task/object/scale grasp cache as CLI deployment. An explicit
 `deployment.initial_pose=[...]` override bypasses the cache; its 16 values are
 physical index, middle, ring, thumb, in radians. The URDF selected by the task is
-used for visualization and saved fingertip kinematics. Policy weights must match
-the existing deployment player's stage-2 architecture.
+used for visualization and saved fingertip kinematics.
+
+Every checkpoint load uses its saved `config.yaml` or `config_*.yaml`, searching
+beside the checkpoint first, then in the parent run folder. When both training
+stages have snapshots, the stage-2 snapshot (`proprio_adapt: true`) is preferred.
+If several candidates remain, select one with `--training-config /path/to/config.yaml`.
+Missing snapshots are reported as errors. Network widths, `priv_info_dim` (including
+21), task assets, and grasp-cache settings come from that snapshot. Older snapshots
+receive missing `deployment` defaults; positional Hydra overrides and `--device`
+take precedence. `--task`, if supplied, checks the saved task name. Switching
+checkpoints refreshes the configuration saved with episodes and the displayed hand
+geometry. Changing hand side after ROS connects requires restarting the GUI.
+
+Deployment uses the stage-2 student with 96 observations, 16 actions, and a
+30-step proprioceptive history. A lone stage-1 config can supply architecture
+settings, but the checkpoint must contain trained stage-2 adaptation weights.
+Privileged inputs and the critic's value output are unnecessary for action
+selection: the student estimates the latent from proprioceptive history. The
+current loader restores the complete `ActorCritic` state, so the unused teacher
+encoder (`env_mlp`) still needs the correct `priv_info_dim` to load its weights.
 
 Settings are saved to `configs/feelsight_deployment.local.json` (Git-ignored).
 `--settings /path/to/settings.json` selects another settings file.
@@ -50,9 +68,9 @@ Before a settings file exists, the default checkpoint is
 If that file or its grasp cache is missing, the GUI reports the error and remains
 available for selecting a checkpoint. No policy motion starts automatically.
 
-`--preview-only` opens sensor previews and settings without importing ROS or
-loading a policy. Recording is disabled in that mode because joint feedback and
-command targets are required.
+`--preview-only` opens sensor previews, settings and camera calibration without
+importing ROS or loading a policy. Recording is disabled in that mode because
+joint feedback and command targets are required.
 
 ## Controls
 
@@ -99,7 +117,16 @@ command targets are required.
    The GUI can load another checkpoint while no episode is active; the replacement
    starts paused and requires Reset. A failed load preserves the previous policy,
    paused. Only run one deployment process against the hand at a time.
-4. Choose the output root and object folder name. **Start / resume collection**
+4. Use **Calibrate camera…** before RGB-D collection. Follow the
+   [ArUco setup guide](feelsight_camera_calibration.md) for the
+   [V4 left palm alignment sheet](calibration/allegro_v4_left_palm_aruco_4x4_50_id0_30mm.pdf).
+   Cut the full outline and match the central top edge, wrist edge and thumb cutout
+   to the fixed palm cover; the GUI's placement preset supplies the marker pose
+   automatically. The guide covers print scale, attachment, live preview and
+   multi-frame capture. Saving selects the resulting calibration
+   JSON automatically. Calibration requests a policy pause and never moves the
+   hand; remove the paper/tape before resuming manipulation. Keep camera and base fixed.
+5. Choose the output root and object folder name. **Start / resume collection**
    creates the next unused episode number, or resumes the active episode.
    **Pause collection** preserves it. Policy and recording controls are independent.
    **Save episode** finalizes it; **Cancel episode** confirms deletion of only the
@@ -201,7 +228,8 @@ raw capture requires calibration and label/depth preprocessing before use by a
 NeuralFeels loader that requires all simulator-export fields. Missing labels are
 never replaced by fabricated zero masks or identity camera/object poses.
 
-An optional calibration JSON file selected in Settings may contain:
+A calibration JSON file, produced by **Calibrate camera…** or selected in Settings,
+may contain:
 
 - `realsense_pose`: a rigid 4×4 **OpenGL camera-to-hand-base** transform. An OpenCV
   camera-to-base transform converts by right-multiplying `diag(1,-1,-1,1)`.
@@ -210,6 +238,15 @@ An optional calibration JSON file selected in Settings may contain:
   Supplying it records calibration; it does not reconstruct tactile depth.
   Its width and height must match the selected DIGIT portrait resolution; switching
   QVGA/VGA requires matching calibration or clearing the optional calibration path.
+
+By default, **Require camera calibration for RGB-D collection** prevents collection
+without `realsense_pose`. Uncheck it explicitly in Settings for uncalibrated raw
+diagnostic capture. ArUco-generated JSON also contains `camera_calibration` with
+camera/profile identity, hand side/URDF hash, marker reference/placement, observations
+and quality statistics. The GUI checks it against the live setup before collection;
+the recorder checks camera/profile identity on every saved frame. The full
+calibration is copied into each episode's `capture.calibration`. Manual legacy
+matrices remain supported without the additional identity checks.
 
 RealSense color intrinsics and distortion coefficients come from the active SDK
 profile and are saved automatically. The RGB images are not undistorted. Camera
@@ -229,6 +266,7 @@ not automatically resumed or considered complete. Cancel removes that episode.
 
 ```bash
 python -m unittest discover -s tests -p 'test_deployment_capture.py' -v
+python -m unittest discover -s tests -p 'test_aruco_calibration.py' -v
 python -m unittest discover -s tests -p 'test_deployment.py' -v
 python -m unittest discover -s tests -p 'test_realsense_process.py' -v
 ```

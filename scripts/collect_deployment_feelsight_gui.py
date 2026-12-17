@@ -25,6 +25,7 @@ from scripts.dataset_collection.deployment_capture import HandKinematics, Record
 from scripts.dataset_collection.deployment_devices import PolicyWorker, SensorHub
 from scripts.dataset_collection.conventions import FINGER_NAMES
 from scripts.dataset_collection.camera_settings import DEFAULT_CAMERA_SETTINGS, DIGIT_RESOLUTIONS, parse_resolution
+from scripts.dataset_collection.aruco_calibration import check_calibration_context, hand_signature, rigid_transform
 
 DEFAULTS = dict(
     checkpoint="outputs/LeftAllegroHandDigitContactHora/cylinder_gq_10_1/stage2_nn/best.pth",
@@ -32,6 +33,7 @@ DEFAULTS = dict(
     digits=dict.fromkeys(FINGER_NAMES, ""), realsense_enabled=True, realsense_serial="",
     record_hz=20.0, sync_tolerance_ms=50.0, max_age_ms=250.0, calibration_file="",
     realsense_frame_timeout_s=10.0,
+    require_camera_calibration=True,
     **DEFAULT_CAMERA_SETTINGS,
 )
 
@@ -65,12 +67,7 @@ def calibration_from(settings):
         return {}
     calibration = json.loads(absolute(path).read_text())
     if "realsense_pose" in calibration:
-        pose = np.asarray(calibration["realsense_pose"], dtype=float)
-        if (pose.shape != (4, 4) or not np.isfinite(pose).all()
-                or not np.allclose(pose[3], [0, 0, 0, 1])
-                or not np.allclose(pose[:3, :3].T @ pose[:3, :3], np.eye(3), atol=1e-5)
-                or not np.isclose(np.linalg.det(pose[:3, :3]), 1)):
-            raise ValueError("realsense_pose must be a rigid 4x4 camera-to-hand-base transform (OpenGL)")
+        rigid_transform(calibration["realsense_pose"], "realsense_pose (OpenGL camera-to-hand-base)")
     if "digit_info" in calibration:
         digit = calibration["digit_info"]
         intr = digit["intrinsics"]
@@ -87,17 +84,19 @@ def calibration_from(settings):
 
 def compose_config(task, overrides):
     from hydra import compose, initialize_config_dir
-    from omegaconf import OmegaConf
-    for name, resolver in {
-        "eq": lambda x, y: x.lower() == y.lower(),
-        "contains": lambda x, y: x.lower() in y.lower(),
-        "if": lambda pred, a, b: a if pred else b,
-        "resolve_default": lambda default, arg: default if arg == "" else arg,
-    }.items():
-        if not OmegaConf.has_resolver(name):
-            OmegaConf.register_new_resolver(name, resolver)
+    from scripts.dataset_collection.deployment_config import register_resolvers
+    register_resolvers()
     with initialize_config_dir(config_dir=str(REPO / "configs"), version_base=None):
         return compose(config_name="config", overrides=[f"task={task}", *overrides])
+
+
+def configured_kinematics(config):
+    side = config.deployment.hand_side
+    if side is None:
+        side = "left" if ("left" in config.task.env.asset.handAsset.lower()
+                          or config.task.name.startswith("Left")) else "right"
+    urdf = str(absolute(config.task.env.asset.handAsset))
+    return urdf, HandKinematics(urdf, side)
 
 
 class CollectionGUI:
@@ -116,11 +115,7 @@ class CollectionGUI:
         self.jobs = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gui-settings")
         self.recorder = Recorder(self.bus, self.events)
         self.recorder.start()
-        side = config.deployment.hand_side
-        if side is None:
-            side = "left" if "left" in config.task.env.asset.handAsset.lower() else "right"
-        self.urdf = str(absolute(config.task.env.asset.handAsset))
-        self.kinematics = HandKinematics(self.urdf, side)
+        self.urdf, self.kinematics = configured_kinematics(config)
         self.config_snapshot = OmegaConf.to_container(config, resolve=True)
         self.policy = None if args.preview_only else PolicyWorker(
             config, args.device or config.rl_device, args.policy_hz, self.bus, self.events,
@@ -129,6 +124,7 @@ class CollectionGUI:
             self.policy.start()
         self.busy = False
         self.closing = False
+        self.calibration_dialog = None
         self.last_images = {}
         self.last_joint = None
         root.title("Allegro deployment · Feelsight collection")
@@ -150,6 +146,8 @@ class CollectionGUI:
         self.reload_button.pack(side="left", padx=5)
         self.settings_button = ttk.Button(toolbar, text="Settings…", command=self.show_settings)
         self.settings_button.pack(side="left")
+        self.calibration_button = ttk.Button(toolbar, text="Calibrate camera…", command=self.calibrate_camera)
+        self.calibration_button.pack(side="left", padx=(5, 0))
 
         policy_bar = ttk.Frame(outer, padding=(0, 8))
         policy_bar.pack(fill="x")
@@ -183,10 +181,12 @@ class CollectionGUI:
             self.record_buttons[command] = button
         self.record_status = tk.StringVar(value="No active episode")
         ttk.Label(outer, textvariable=self.record_status).pack(anchor="w")
+        self.calibration_status = tk.StringVar()
+        ttk.Label(outer, textvariable=self.calibration_status).pack(anchor="w")
 
         content = ttk.Frame(outer)
         content.pack(fill="both", expand=True, pady=8)
-        hand_frame = ttk.LabelFrame(content, text=f"{side.title()} Allegro · URDF forward kinematics")
+        hand_frame = ttk.LabelFrame(content, text=f"{self.kinematics.side.title()} Allegro · URDF forward kinematics")
         hand_frame.pack(side="left", fill="both", expand=True)
         figure = Figure(figsize=(5.4, 6.0), dpi=95)
         self.hand_ax = figure.add_subplot(211, projection="3d")
@@ -250,8 +250,28 @@ class CollectionGUI:
         self.jobs.submit(apply)
 
     def policy_command(self, command):
+        if self.calibration_dialog is not None and command != "pause":
+            self.message.set("Close camera calibration before commanding hand motion")
+            return
         if self.policy:
             self.policy.submit(command)
+
+    def calibrate_camera(self):
+        try:
+            if self.calibration_dialog is not None:
+                self.calibration_dialog.window.lift()
+                return
+            if self.busy or self.recorder.writer is not None or not self.recorder.commands.empty():
+                raise RuntimeError("Finish sensor setup and save/cancel the episode before calibrating")
+            if self.policy and self.policy.loading:
+                raise RuntimeError("Wait for checkpoint loading to finish before calibrating")
+            self.sync_policy_config()
+            if not self.settings["realsense_enabled"]:
+                raise RuntimeError("Enable RealSense in Settings before calibrating")
+            from scripts.dataset_collection.calibration_dialog import CalibrationDialog
+            self.calibration_dialog = CalibrationDialog(self)
+        except Exception as exc:
+            self.message.set(str(exc))
 
     def browse_checkpoint(self):
         from tkinter import filedialog
@@ -266,10 +286,28 @@ class CollectionGUI:
             return
         if self.policy:
             try:
+                self.policy.submit("pause")
+                from scripts.dataset_collection.deployment_config import load_deployment_config
+                path = absolute(self.checkpoint.get())
+                if not path.is_file():
+                    raise FileNotFoundError(f"Checkpoint not found: {path}")
+                config, source = load_deployment_config(
+                    path, self.args.overrides, explicit=self.args.training_config,
+                    task=self.args.task, device=self.args.device)
+                configured_kinematics(config)  # Validate the asset before replacing the policy.
                 self.persist()
-                self.policy.submit("load", str(absolute(self.checkpoint.get())))
+                self.policy.submit("load", dict(path=str(path), config=config, config_path=str(source)))
             except Exception as exc:
                 self.message.set(str(exc))
+
+    def sync_policy_config(self):
+        """Commit GUI geometry/metadata only after the worker successfully loads."""
+        if self.policy and not self.policy.loading and self.config is not self.policy.config:
+            from omegaconf import OmegaConf
+            self.urdf, self.kinematics = configured_kinematics(self.policy.config)
+            self.config_snapshot = OmegaConf.to_container(self.policy.config, resolve=True)
+            self.config = self.policy.config
+            self.last_joint = None
 
     def choose_output(self):
         from tkinter import filedialog
@@ -283,6 +321,9 @@ class CollectionGUI:
             if command == "cancel" and not messagebox.askyesno("Cancel episode", "Delete all frames in the active, unsaved episode?"):
                 return
             if command == "start":
+                self.sync_policy_config()
+                if self.calibration_dialog is not None:
+                    raise RuntimeError("Finish camera calibration before collecting")
                 if self.busy:
                     raise RuntimeError("Wait for sensor settings to finish")
                 if self.policy is None or not self.policy.checkpoint or self.policy.loading or not self.policy.ready:
@@ -293,10 +334,18 @@ class CollectionGUI:
                 self.persist()
                 settings = copy.deepcopy(self.settings)
                 settings.update(policy_checkpoint=self.policy.checkpoint, urdf=self.urdf,
+                                policy_training_config=self.policy.config_path,
                                 deployment_config=self.config_snapshot, policy_hz=self.args.policy_hz)
+                calibration = calibration_from(settings)
+                if settings["realsense_enabled"] and (settings.get("require_camera_calibration", True)
+                                                       or "realsense_pose" in calibration):
+                    camera = self.bus.latest("realsense")
+                    if camera is None or time.monotonic()-camera.timestamp > settings["max_age_ms"]/1000:
+                        raise RuntimeError("Wait for fresh RealSense frames before checking calibration")
+                    check_calibration_context(calibration, camera.value["info"], hand_signature(self.urdf, self.kinematics.side))
                 self.recorder.submit(command, settings=settings, root=str(absolute(self.output.get())),
                     object_name=self.object_name.get().strip(), kinematics=self.kinematics,
-                    calibration=calibration_from(settings))
+                    calibration=calibration)
             else:
                 self.recorder.submit(command)
         except Exception as exc:
@@ -319,7 +368,7 @@ class CollectionGUI:
                    ("record_hz", "Maximum recording rate (Hz)"),
                    ("sync_tolerance_ms", "Maximum inter-source skew (ms)"),
                    ("max_age_ms", "Maximum sample age / feedback timeout (ms)"),
-                   ("calibration_file", "Optional calibration JSON path")]
+                   ("calibration_file", "Camera / DIGIT calibration JSON path")]
         for row, (key, label) in enumerate(labels):
             value = self.settings["digits"][key.split(".")[1]] if key.startswith("digits.") else self.settings[key]
             ttk.Label(dialog, text=label).grid(row=row, column=0, sticky="w", padx=10, pady=5)
@@ -341,12 +390,15 @@ class CollectionGUI:
             widget.grid(row=row, column=1, padx=10, pady=5)
         enabled = tk.BooleanVar(value=self.settings["realsense_enabled"])
         ttk.Checkbutton(dialog, text="Enable RealSense (required for recording when enabled)", variable=enabled).grid(row=len(labels), columnspan=2, sticky="w", padx=10)
+        require_calibration = tk.BooleanVar(value=self.settings.get("require_camera_calibration", True))
+        ttk.Checkbutton(dialog, text="Require camera calibration for RGB-D collection (uncheck only for uncalibrated raw capture)",
+                        variable=require_calibration).grid(row=len(labels)+1, columnspan=2, sticky="w", padx=10)
         error = tk.StringVar()
         ttk.Label(dialog, text="Enter RealSense width and height in pixels. The camera must support the mode at 30 fps.\n"
                   "Depth is aligned and saved at the RGB resolution.\n"
                   "DIGIT: QVGA = 320x240, VGA = 640x480; saved images use portrait orientation.",
-                  wraplength=750).grid(row=len(labels)+1, columnspan=2, padx=10, pady=5)
-        ttk.Label(dialog, textvariable=error, wraplength=650).grid(row=len(labels)+2, columnspan=2, padx=10)
+                  wraplength=750).grid(row=len(labels)+2, columnspan=2, padx=10, pady=5)
+        ttk.Label(dialog, textvariable=error, wraplength=650).grid(row=len(labels)+3, columnspan=2, padx=10)
         def apply():
             try:
                 if self.recorder.writer is not None or not self.recorder.commands.empty():
@@ -361,13 +413,14 @@ class CollectionGUI:
                 for key, (width, height) in resolution_fields.items():
                     settings[key] = f"{width.get().strip()}x{height.get().strip()}"
                 settings["realsense_enabled"] = enabled.get()
+                settings["require_camera_calibration"] = require_calibration.get()
                 validate_settings(settings)
                 calibration_from(settings)
                 self.apply_settings(settings)
                 dialog.destroy()
             except Exception as exc:
                 error.set(str(exc))
-        ttk.Button(dialog, text="Apply and reconnect", command=apply).grid(row=len(labels)+3, columnspan=2, pady=12)
+        ttk.Button(dialog, text="Apply and reconnect", command=apply).grid(row=len(labels)+4, columnspan=2, pady=12)
 
     def refresh_images(self):
         from PIL import Image, ImageTk
@@ -429,6 +482,7 @@ class CollectionGUI:
         if self.closing:
             return
         try:
+            self.sync_policy_config()
             while True:
                 kind, payload = self.events.get_nowait()
                 if kind == "settings":
@@ -447,20 +501,25 @@ class CollectionGUI:
         except Exception as exc:
             self.message.set(str(exc))
         active = self.recorder.writer is not None or not self.recorder.commands.empty()
-        disabled = active or self.busy
-        for widget in (self.settings_button, self.output_entry, self.folder_button, self.object_entry):
+        calibrating = self.calibration_dialog is not None
+        disabled = active or self.busy or calibrating
+        for widget in (self.settings_button, self.output_entry, self.folder_button, self.object_entry, self.calibration_button):
             widget.configure(state="disabled" if disabled else "normal")
         for widget in (self.load_button, self.reload_button, self.checkpoint_entry):
-            widget.configure(state="disabled" if active or not self.policy or self.policy.loading else "normal")
+            widget.configure(state="disabled" if active or calibrating or not self.policy or self.policy.loading else "normal")
         for button in self.policy_buttons:
-            button.configure(state="normal" if self.policy else "disabled")
-        self.record_buttons["start"].configure(state="disabled" if self.busy or not self.policy or self.policy.loading or self.recorder.state in ("recording", "saving") else "normal")
+            button.configure(state="normal" if self.policy and not calibrating else "disabled")
+        self.record_buttons["start"].configure(state="disabled" if self.busy or calibrating or not self.policy or self.policy.loading or self.recorder.state in ("recording", "saving") else "normal")
         for name in ("pause", "save", "cancel"):
             self.record_buttons[name].configure(state="normal" if active and self.recorder.state != "saving" else "disabled")
         self.policy_status.set(
             f"{self.policy.status} · late ticks {self.policy.late_ticks} · feedback pauses {self.policy.feedback_pauses}"
             if self.policy else "Preview only — policy disconnected")
         self.record_status.set(f"Collection: {self.recorder.state} · {self.recorder.status}")
+        calibration_path = self.settings.get("calibration_file", "")
+        self.calibration_status.set(f"Calibration file: {calibration_path}" if calibration_path else
+            ("Camera calibration required before RGB-D collection · Calibrate camera…" if self.settings.get("require_camera_calibration", True)
+             else "Uncalibrated raw capture enabled · camera pose will be unavailable"))
         try:
             self.refresh_images()
             self.refresh_hand()
@@ -475,6 +534,8 @@ class CollectionGUI:
             messagebox.showinfo("Active episode", "Collection paused. Save or cancel the episode before closing.")
             return
         self.closing = True
+        if self.calibration_dialog is not None:
+            self.calibration_dialog.close()
         if self.policy:
             self.policy.submit("close")
         self.recorder.submit("close")
@@ -500,7 +561,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--settings", type=Path, default=REPO / "configs/feelsight_deployment.local.json")
     parser.add_argument("--checkpoint", help="Override the saved/default checkpoint; loaded on startup")
-    parser.add_argument("--task", default="LeftAllegroHandDigitContactHora")
+    parser.add_argument("--training-config", "--training_config", type=Path,
+                        help="Training snapshot YAML; otherwise discover it beside the checkpoint or in its run folder")
+    parser.add_argument("--task", default=None,
+                        help="Optional check against the saved training task; preview default: LeftAllegroHandDigitContactHora")
     parser.add_argument("--device", help="Policy device, e.g. cpu or cuda:0; defaults to rl_device")
     parser.add_argument("--policy-hz", type=float, default=20.0)
     parser.add_argument("--preview-only", action="store_true", help="Camera previews/settings without loading ROS or policy")
@@ -518,7 +582,10 @@ def main():
         settings["checkpoint"] = args.checkpoint
     validate_settings(settings)
     calibration_from(settings)
-    config = compose_config(args.task, args.overrides)
+    # Bootstrap previews even if the saved checkpoint is missing. Each policy
+    # load independently reads its own training snapshot and applies overrides.
+    config = compose_config(args.task or "LeftAllegroHandDigitContactHora",
+                            args.overrides if args.preview_only else [])
     import tkinter as tk
     root = tk.Tk()
     app = CollectionGUI(root, args, config, settings)

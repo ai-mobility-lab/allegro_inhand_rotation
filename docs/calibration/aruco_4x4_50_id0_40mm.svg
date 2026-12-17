@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+<rect width="210" height="297" fill="white"/>
+<text x="105" y="18" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="5.29167">FeelSight camera-to-hand calibration</text>
+<text x="105" y="29" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="4.23333">OpenCV DICT_4X4_50 / ID 0</text>
+<text x="105" y="38" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.52778">BLACK square: 40 x 40 mm (white margin excluded)</text>
+<rect x="85.000000000" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="91.666666667" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="98.333333333" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="105.000000000" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="111.666666667" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="65.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="85.000000000" y="71.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="98.333333333" y="71.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="71.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="85.000000000" y="78.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="91.666666667" y="78.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="105.000000000" y="78.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="78.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="85.000000000" y="85.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="91.666666667" y="85.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="98.333333333" y="85.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="85.000000000" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="85.000000000" y="91.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="91.666666667" y="91.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="98.333333333" y="91.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="111.666666667" y="91.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="91.666666667" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="85.000000000" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="91.666666667" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="98.333333333" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="105.000000000" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="111.666666667" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<rect x="118.333333333" y="98.333333333" width="6.666666667" height="6.666666667" fill="black"/>
+<text x="105" y="53.3333" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">TOP / +Y</text>
+<text x="105" y="169" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.52778">Marker center = origin; +X right, +Y up, +Z toward you.</text>
+<text x="105" y="179" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.52778">Keep at least one white cell around every black edge.</text>
+<path d="M 80 194 L 130 194" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 80 192 L 80 196" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 90 192 L 90 196" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 100 192 L 100 196" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 110 192 L 110 196" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 120 192 L 120 196" fill="none" stroke="black" stroke-width="0.25"/>
+<path d="M 130 192 L 130 196" fill="none" stroke="black" stroke-width="0.25"/>
+<text x="105" y="202" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.52778">50 mm scale check</text>
+<text x="105" y="219" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Print this PDF/SVG at Actual size / 100%. Disable Fit to page.</text>
+<text x="105" y="228" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Measure both sides of the black square after printing.</text>
+<text x="105" y="237" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Attach to a flat, rigid, matte support. Keep the marker unobstructed.</text>
+<text x="105" y="246" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Custom marker: supply the matching fixture reference JSON.</text>
+<text x="105" y="255" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Keep camera and hand base fixed after calibration.</text>
+<text x="105" y="264" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif" font-size="3.175">Instructions: docs/feelsight_camera_calibration.md</text>
+</svg>

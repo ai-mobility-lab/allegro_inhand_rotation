@@ -158,6 +158,9 @@ JSON/depth files retain recoverable data. Cancel removes only this new episode.
             raise
 
     def add(self, samples):
+        if "realsense" in samples and "camera_calibration" in self.calibration:
+            from .aruco_calibration import check_calibration_context
+            check_calibration_context(self.calibration, samples["realsense"].value["info"])
         i = len(self.rows)
         joint = samples["joint"].value
         if not np.isfinite(joint["target"]).all():

@@ -89,16 +89,29 @@ class HardwarePlayer:
         self.hz = float(hz)
         self.device = device
 
+        # Match the saved training architecture, including the teacher encoder
+        # retained in full stage-2 checkpoints (unused during policy inference).
+        env = config["task"]["env"]
+        train = config.get("train", {})
+        network, ppo = train.get("network", {}), train.get("ppo", {})
+        dimensions = (env.get("numObservations", 96), env.get("numActions", 16),
+                      env.get("hora", {}).get("propHistoryLen", 30))
+        if dimensions != (96, 16, 30):
+            raise ValueError("Hardware deployment requires numObservations=96, numActions=16, "
+                             f"and propHistoryLen=30; snapshot specifies {dimensions}")
+        if ppo.get("priv_info", True) and network.get("priv_mlp", {}).get("units", [256, 128, 8])[-1] != 8:
+            raise ValueError("Stage-2 adaptation requires an 8-dimensional privileged embedding")
+
         # model / rms
         obs_shape = (96,)
         net_config = {
             "actions_num": 16,
             "input_shape": obs_shape,
-            "actor_units": [512, 256, 128],
-            "priv_mlp_units": [256, 128, 8],
-            "priv_info": True,
+            "actor_units": list(network.get("mlp", {}).get("units", [512, 256, 128])),
+            "priv_mlp_units": list(network.get("priv_mlp", {}).get("units", [256, 128, 8])),
+            "priv_info": ppo.get("priv_info", True),
             "proprio_adapt": True,
-            "priv_info_dim": 9,
+            "priv_info_dim": ppo.get("priv_info_dim", 9),
         }
         self.model = ActorCritic(net_config).to(self.device).eval()
         self.running_mean_std = RunningMeanStd(obs_shape).to(self.device).eval()

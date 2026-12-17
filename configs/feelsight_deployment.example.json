@@ -17,5 +17,6 @@
   "record_hz": 20.0,
   "sync_tolerance_ms": 50.0,
   "max_age_ms": 250.0,
-  "calibration_file": ""
+  "calibration_file": "",
+  "require_camera_calibration": true
 }
