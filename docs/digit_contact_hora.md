@@ -6,7 +6,7 @@ cameras or `VisuoTactileSensor` instances.
 
 ## Observations
 
-The privileged observation has 25 values:
+With `env.hora.privInfoDim=25`, the privileged observation has these values:
 
 | Indices | Values |
 | --- | --- |
@@ -21,12 +21,20 @@ contacts with the ground and hand. Each pad has a contact sensor with
 the observation uses the norm of each pad's resultant vector. Pairs without
 contact contribute zero, including sensor outputs represented by NaN.
 
+Set `env.hora.privInfoDim=17` for nine object properties (`0:9`), four binary
+contact indicators (`9:13`), and four fingertip distances (`13:17`), in the same
+finger order. An indicator is 1 when the pad's object-filtered normal force
+magnitude exceeds `env.contact.minContactForce` (default 0.01 N), otherwise 0.
+The threshold must be finite and nonnegative. Distances are Euclidean distances
+in meters from the object's root position to each elastomer link origin, and
+remain available when a pad is not in contact.
+
 The 96 policy observations and 30-by-32 proprioceptive history are unchanged.
 Stage 1 uses the contact features through the privileged encoder. Stage 2 actions
-depend only on proprioception; its frozen teacher needs all 25 privileged values
-during adaptation training. Stage 2 inference needs no privileged inputs.
-**Train a new stage 1 checkpoint:** the final four features now represent friction
-magnitudes; older 25-input checkpoints have different feature semantics even
+depend only on proprioception; its frozen teacher needs the configured privileged
+values during adaptation training. Stage 2 inference needs no privileged inputs.
+**Train a new stage 1 checkpoint:** in the 25-value layout, the final four features
+now represent friction magnitudes; older 25-input checkpoints have different feature semantics even
 though their shapes match. Use the new teacher when training stage 2.
 
 ## Reward
@@ -112,7 +120,8 @@ direction. An invalid, weak, or coincident contact makes its pair's cost one;
 these contact-validity gates remain discrete. With the default scale, reward
 ranges from `-1` to `0`, independent of rotation speed. The satisfaction metrics
 remain binary diagnostics. Contact-position tracking is enabled when this
-penalty or the grasp-quality reward is enabled. Logged batch means are
+penalty, the COM friction-cone penalty, or the grasp-quality reward is enabled.
+Logged batch means are
 `antipodal_penalty`, `antipodal_satisfied`, `antipodal_satisfied_thumb_middle`,
 and `antipodal_satisfied_index_ring`.
 
@@ -120,6 +129,64 @@ and `antipodal_satisfied_index_ring`.
 bash scripts/train_s1.sh 0 42 antipodal_run \
   task.env.reward.antipodalPenaltyScale=-1.0 \
   task.env.antipodal.angleToleranceDeg=10.0
+```
+
+### COM friction-cone penalty
+
+`env.reward.comFrictionConePenaltyScale` adds a continuous cost for the object
+center of mass lying outside both finger-pair friction-cone intersections.
+Its default is `-1.0`; `0.0` disables it. Saved configs without this setting
+keep it disabled. This term is added independently of the antipodal term and
+rotation speed.
+
+Each cone starts at a pad's object-filtered average contact position and points
+along the normalized negative normal force on that pad. Its half-angle is
+`atan(mu)`, following the [Coulomb friction cone](https://manipulation.mit.edu/clutter.html).
+The per-environment, per-pad `mu` comes from the actual simulated fingertip and
+object materials, read after startup randomization. The task's material
+spawners use the [PhysX average combine mode](https://nvidia-omniverse.github.io/PhysX/physx/5.1.0/_build/physx/latest/struct_px_combine_mode.html).
+Both static and dynamic coefficients are averaged separately, then the larger
+combined coefficient sets the static cone, matching
+[PhysX's effective-static-friction rule](https://nvidia-omniverse.github.io/PhysX/physx/5.6.1/_api_build/classPxMaterial.html).
+These values are cached because this environment randomizes friction only at
+startup. Each pad and object currently has one collision shape/material;
+the term requires this to identify the contact's friction coefficient.
+
+The COM uses `object.data.root_com_pos_w`, including the randomized COM offset,
+in the same world frame as the contacts. For the Euclidean distance `d_i` from
+COM to each solid, infinite cone:
+
+```text
+distance_thumb_middle = max(d_thumb, d_middle)
+distance_index_ring = max(d_index, d_ring)
+cost_pair = clamp(distance_pair / distanceScale, 0, 1)
+cost = min(cost_thumb_middle, cost_index_ring)
+reward = comFrictionConePenaltyScale * cost
+```
+
+The reward is **zero if COM lies in at least one pair's intersection**, including
+the boundary. Outside, it varies continuously with distance and saturates when
+both pair distances reach `env.comFrictionCone.distanceScale` (default 0.02 m).
+Each pair's maximum cone distance measures constraint violation; it is not the
+Euclidean distance to the intersection itself. Cone apices and points behind
+the cone are handled without normalizing the contact-to-COM vector.
+
+Both contacts in a pair need finite positions/forces and a normal-force
+magnitude strictly above `env.comFrictionCone.minContactForce` (default 0.01 N).
+Missing/weak contacts give that pair cost one. When neither pair has valid
+contacts, the full penalty applies. Contact-validity gates remain discrete, as in the antipodal term;
+the geometric distance cost is continuous for valid contacts. This uses the
+same average-contact approximation as the antipodal term.
+
+Contact positions are tracked when this term alone is enabled. Logged batch
+means are `com_friction_cone_penalty`, `com_friction_cone_satisfied`,
+`com_friction_cone_satisfied_thumb_middle`, and
+`com_friction_cone_satisfied_index_ring`.
+
+```bash
+bash scripts/train_s1.sh 0 42 com_friction_cone_run \
+  task.env.reward.comFrictionConePenaltyScale=-1.0 \
+  task.env.comFrictionCone.distanceScale=0.02
 ```
 
 ### Grasp-quality experiment
@@ -149,7 +216,8 @@ not save environment state. No rotation multiplier or object-size normalization
 is applied. The paper does not specify a numerical outer weight; the experiment
 below uses `graspQualityRewardScale=1.0`. Its default is zero for compatibility.
 
-Contact positions are tracked when this term or the antipodal penalty is enabled. Privileged force
+Contact positions are tracked when this term, the antipodal penalty, or the COM
+friction-cone penalty is enabled. Privileged force
 observations and physical friction remain enabled when their reward scales
 are zero. Logged means include `grasp_quality`, `grasp_quality_reward`,
 `grasp_quality_contact_count`, `grasp_quality_scale`, and

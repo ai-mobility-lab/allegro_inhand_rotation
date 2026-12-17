@@ -160,6 +160,43 @@ Use `--fps`, `--width` (a multiple of 8), `--output`, or `--overwrite` to
 customize the output. Only the front RGB and four tactile RGB streams are
 required; their numbered frames must match.
 
+For **real hardware captures**, including `data/feelsight_real/ycb_014_lemon`, use:
+
+```bash
+python3 scripts/make_feelsight_real_video.py data/feelsight_real/ycb_014_lemon/00
+```
+
+This saves `episode_real.mp4`: RealSense RGB with colored joint points and link
+segments beside metric depth, with all four tactile RGB images underneath.
+Finger colors match the tactile labels. The overlay uses measured joint states,
+the capture URDF, saved hand/camera poses, and color intrinsics/distortion.
+It shows a skeleton through occlusions, rather than rendering link meshes.
+No segmentation or tactile depth is required. NumPy, SciPy, Pillow and OpenCV
+are needed; ROS, the simulator and camera SDKs are not.
+
+Playback follows `data.pkl` timestamps, holding each synchronized sample until
+the next sample at `--fps` (default 20); changing FPS does not speed up playback.
+A lower output FPS can skip samples. The final sample lasts approximately one
+median capture interval. Only load trusted episodes because metadata is pickled.
+The capture's physical index/middle/ring/thumb joint ordering is required.
+
+Useful options are `--camera front`, `--width 1280`, `--max-frames 60` for a short
+preview, `--output /path/to/video.mp4`, and `--overwrite`. Depth colors use a fixed
+`--depth-near 0.1 --depth-far 1.0` meter range; zeros, nonfinite measurements and
+out-of-range depths are black. Depth is streamed from the archive one frame at
+a time. A missing camera calibration fails explicitly. If the dataset moved,
+the renderer also looks for the recorded URDF filename in `assets/allegro`;
+`--urdf PATH` can locate it elsewhere. The URDF must match the calibration hash
+when one is recorded.
+
+To render all lemon episodes:
+
+```bash
+for episode in data/feelsight_real/ycb_014_lemon/[0-9][0-9]; do
+    python3 scripts/make_feelsight_real_video.py "$episode"
+done
+```
+
 ## Camera alignment and image encoding
 
 The simulator cameras now use the exact inverse matrix from NeuralFeels'

@@ -7,10 +7,12 @@ env:
   hora:
     # 9 object values + 12 world-frame normal forces + 4 friction magnitudes (N).
     # privInfoDim: 9
-    privInfoDim: 21
+    # privInfoDim: 21
     # privInfoDim: 25
     # privInfoDim: 13
+    privInfoDim: 17  # 9 object values + 4 binary contacts + 4 fingertip distances (m)
   contact:
+    minContactForce: 0.01  # N; binary contact requires normal force above this
     forceMax: 1.0  # N; per-pad continuous contact score saturates at here
     frictionForceMax: 1.0  # N; per-pad continuous friction score saturates at here
   graspQuality:
@@ -22,8 +24,13 @@ env:
   antipodal:
     angleToleranceDeg: 10.0  # each normal must align with the contact line
     minContactForce: 0.01  # N; each pad's normal force must exceed this
+  comFrictionCone:
+    # Cone half-angle = atan(mu); mu uses simulated pad/object static friction.
+    distanceScale: 0.02  # m; maximum cone distance at which pair cost saturates at 1
+    minContactForce: 0.01  # N; each pad's normal force must exceed this
   reward:
     antipodalPenaltyScale: -1.0  # times continuous cost in [0, 1]; 0 disables
+    comFrictionConePenaltyScale: 0.0  # times continuous cost in [0, 1]; 0 disables
     fallPenaltyScale: 0.0  # added once on fall termination; 0 disables the penalty
     angvelClipMin: -0.5
     angvelClipMax: 0.5
