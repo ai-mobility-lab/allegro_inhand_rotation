@@ -7,7 +7,7 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg
 
 from .allegro_hand_hora_env import AllegroHandHoraEnv, quat_to_axis_angle
 from .antipodal_grasp import antipodal_grasp_penalty
-from .com_friction_cone import com_friction_cone_penalty
+from .grasp_com import grasp_com_penalty
 from .grasp_quality import grasp_quality, shape_grasp_quality
 from isaaclab.utils.math import quat_apply_inverse, quat_conjugate, quat_mul
 
@@ -37,16 +37,16 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         if not math.isfinite(self.antipodal_min_contact_force) or self.antipodal_min_contact_force < 0:
             raise ValueError("antipodal minContactForce must be finite/non-negative")
         self.antipodal_cos_tolerance = math.cos(math.radians(angle_tolerance))
-        self.com_friction_cone_penalty_scale = float(env_cfg["reward"].get("comFrictionConePenaltyScale", 0.0))
-        if not math.isfinite(self.com_friction_cone_penalty_scale) or self.com_friction_cone_penalty_scale > 0:
-            raise ValueError("comFrictionConePenaltyScale must be finite/non-positive")
-        cone_cfg = env_cfg.get("comFrictionCone", {})
-        self.com_friction_cone_distance_scale = float(cone_cfg.get("distanceScale", 0.02))
-        self.com_friction_cone_min_contact_force = float(cone_cfg.get("minContactForce", 0.01))
-        if not math.isfinite(self.com_friction_cone_distance_scale) or self.com_friction_cone_distance_scale <= 0:
-            raise ValueError("comFrictionCone distanceScale must be finite/positive")
-        if not math.isfinite(self.com_friction_cone_min_contact_force) or self.com_friction_cone_min_contact_force < 0:
-            raise ValueError("comFrictionCone minContactForce must be finite/non-negative")
+        self.grasp_com_penalty_scale = float(env_cfg["reward"].get("graspComPenaltyScale", 0.0))
+        if not math.isfinite(self.grasp_com_penalty_scale) or self.grasp_com_penalty_scale > 0:
+            raise ValueError("graspComPenaltyScale must be finite/non-positive")
+        grasp_com_cfg = env_cfg.get("graspCom", {})
+        self.grasp_com_projected = grasp_com_cfg.get("projected", True)
+        self.grasp_com_object_radius = float(grasp_com_cfg.get("objectRadius", 0.04))
+        if not isinstance(self.grasp_com_projected, bool):
+            raise ValueError("graspCom projected must be a boolean")
+        if not math.isfinite(self.grasp_com_object_radius) or self.grasp_com_object_radius <= 0:
+            raise ValueError("graspCom objectRadius must be finite/positive")
         self.fall_penalty_scale = float(env_cfg["reward"].get("fallPenaltyScale", 0.0))
         if not math.isfinite(self.fall_penalty_scale) or self.fall_penalty_scale > 0:
             raise ValueError("fallPenaltyScale must be finite/non-positive")
@@ -73,8 +73,9 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         super().__init__(cfg, render_mode, **kwargs)
         self.fingertip_body_ids = [self.hand.body_names.index(name) for name in self.fingertip_link_names]
         self.grasp_quality_magnitude_ema = torch.zeros((), device=self.device)
-        if self.com_friction_cone_penalty_scale < 0:
-            self.com_friction_cone_coefficients = self._fingertip_object_friction_coefficients()
+        if self.grasp_com_penalty_scale < 0:
+            # Scale randomization happens at startup and is fixed across resets.
+            self.grasp_com_object_radii = self.grasp_com_object_radius * self._object_scales
 
     def _setup_scene(self):
         super()._setup_scene()
@@ -88,7 +89,6 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
                 track_friction_forces=True,
                 track_contact_points=(
                     self.grasp_quality_reward_scale > 0 or self.antipodal_penalty_scale < 0
-                    or self.com_friction_cone_penalty_scale < 0
                 ),
                 max_contact_data_count_per_prim=16,
             ))
@@ -165,11 +165,11 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             reward = reward + self._grasp_quality_reward()
         if self.antipodal_penalty_scale < 0:
             reward = reward + self._antipodal_penalty(contact_forces)
-        if self.com_friction_cone_penalty_scale < 0:
-            reward = reward + self._com_friction_cone_penalty(contact_forces)
+        if self.grasp_com_penalty_scale < 0:
+            reward = reward + self._grasp_com_penalty()
         # Match the base environment's fall termination; timeouts alone incur no penalty.
         fell = self.object_pos[:, -1] < self.reset_z_threshold
-        self.extras["object_fell"] = fell.mean()
+        self.extras["object_fell"] = fell.float().mean()
         fall_penalty = self.fall_penalty_scale * fell.to(dtype=reward.dtype)
         self.extras["fall_penalty"] = fall_penalty.mean()
         reward = reward + fall_penalty
@@ -191,36 +191,17 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             self.extras[f"antipodal_satisfied_{pair_name}"] = pairs_satisfied[:, i].float().mean()
         return penalty
 
-    def _fingertip_object_friction_coefficients(self):
-        """Read effective static friction once, after startup randomization."""
-        views = [self.object.root_physx_view] + [
-            sensor.body_physx_view for sensor in self.fingertip_contact_sensors
-        ]
-        if any(view.max_shapes != 1 for view in views):
-            raise ValueError("COM friction-cone penalty requires one collision shape per object and fingertip")
-        friction = torch.stack([view.get_material_properties()[:, 0, :2] for view in views], dim=1)
-        # The hand/object material spawners use PhysX's default average combine
-        # mode and one collision shape per pad/object. PhysX raises the combined
-        # static friction to dynamic friction when dynamic is larger. Friction
-        # is constant across resets in this environment.
-        combined = 0.5 * (friction[:, 1:] + friction[:, :1])
-        return combined.max(dim=-1).values.to(self.device)
-
-    def _com_friction_cone_penalty(self, contact_forces):
-        positions_w = torch.stack([
-            sensor.data.contact_pos_w[:, 0, 0]
-            for sensor in self.fingertip_contact_sensors
-        ], dim=1)
-        cost, pairs_satisfied = com_friction_cone_penalty(
-            positions_w, contact_forces, self.object.data.root_com_pos_w,
-            self.com_friction_cone_coefficients, self.com_friction_cone_distance_scale,
-            self.com_friction_cone_min_contact_force,
+    def _grasp_com_penalty(self):
+        # Link origins remain defined when a pad is not touching the object.
+        positions_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
+        cost, valid = grasp_com_penalty(
+            positions_w, self.object.data.root_com_pos_w,
+            self.grasp_com_object_radii, projected=self.grasp_com_projected,
         )
-        penalty = self.com_friction_cone_penalty_scale * cost
-        self.extras["com_friction_cone_penalty"] = penalty.mean()
-        self.extras["com_friction_cone_satisfied"] = pairs_satisfied.any(dim=-1).float().mean()
-        for i, pair_name in enumerate(("thumb_middle", "index_ring")):
-            self.extras[f"com_friction_cone_satisfied_{pair_name}"] = pairs_satisfied[:, i].float().mean()
+        penalty = self.grasp_com_penalty_scale * cost
+        self.extras["grasp_com_penalty"] = penalty.mean()
+        self.extras["grasp_com_valid"] = valid.float().mean()
+        self.extras["grasp_com_satisfied"] = (valid & (cost == 0.0)).float().mean()
         return penalty
 
     def _grasp_quality_reward(self):

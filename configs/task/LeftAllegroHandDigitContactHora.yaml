@@ -24,13 +24,13 @@ env:
   antipodal:
     angleToleranceDeg: 10.0  # each normal must align with the contact line
     minContactForce: 0.01  # N; each pad's normal force must exceed this
-  comFrictionCone:
-    # Cone half-angle = atan(mu); mu uses simulated pad/object static friction.
-    distanceScale: 0.02  # m; maximum cone distance at which pair cost saturates at 1
-    minContactForce: 0.01  # N; each pad's normal force must exceed this
+  graspCom:
+    # Geometry uses fingertip link origins, including pads without object contact.
+    projected: True  # common-normal projections; near-parallel lines use world Z
+    objectRadius: 0.04  # m at object scale 1; multiplied by each environment's object scale
   reward:
     antipodalPenaltyScale: -1.0  # times continuous cost in [0, 1]; 0 disables
-    comFrictionConePenaltyScale: 0.0  # times continuous cost in [0, 1]; 0 disables
+    graspComPenaltyScale: 0.0  # times radius-normalized cost in [0, 1]; 0 disables
     fallPenaltyScale: 0.0  # added once on fall termination; 0 disables the penalty
     angvelClipMin: -0.5
     angvelClipMax: 0.5

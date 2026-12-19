@@ -120,7 +120,7 @@ direction. An invalid, weak, or coincident contact makes its pair's cost one;
 these contact-validity gates remain discrete. With the default scale, reward
 ranges from `-1` to `0`, independent of rotation speed. The satisfaction metrics
 remain binary diagnostics. Contact-position tracking is enabled when this
-penalty, the COM friction-cone penalty, or the grasp-quality reward is enabled.
+penalty or the grasp-quality reward is enabled.
 Logged batch means are
 `antipodal_penalty`, `antipodal_satisfied`, `antipodal_satisfied_thumb_middle`,
 and `antipodal_satisfied_index_ring`.
@@ -131,62 +131,68 @@ bash scripts/train_s1.sh 0 42 antipodal_run \
   task.env.antipodal.angleToleranceDeg=10.0
 ```
 
-### COM friction-cone penalty
+### Grasp COM penalty
 
-`env.reward.comFrictionConePenaltyScale` adds a continuous cost for the object
-center of mass lying outside both finger-pair friction-cone intersections.
-Its default is `-1.0`; `0.0` disables it. Saved configs without this setting
-keep it disabled. This term is added independently of the antipodal term and
-rotation speed.
+`env.reward.graspComPenaltyScale` adds a penalty based on the object COM's
+position relative to the two fingertip-pair lines. It must be non-positive;
+`0.0` disables it. Saved configs without this setting keep it
+disabled. The term is independent of rotation speed and the antipodal penalty.
 
-Each cone starts at a pad's object-filtered average contact position and points
-along the normalized negative normal force on that pad. Its half-angle is
-`atan(mu)`, following the [Coulomb friction cone](https://manipulation.mit.edu/clutter.html).
-The per-environment, per-pad `mu` comes from the actual simulated fingertip and
-object materials, read after startup randomization. The task's material
-spawners use the [PhysX average combine mode](https://nvidia-omniverse.github.io/PhysX/physx/5.1.0/_build/physx/latest/struct_px_combine_mode.html).
-Both static and dynamic coefficients are averaged separately, then the larger
-combined coefficient sets the static cone, matching
-[PhysX's effective-static-friction rule](https://nvidia-omniverse.github.io/PhysX/physx/5.6.1/_api_build/classPxMaterial.html).
-These values are cached because this environment randomizes friction only at
-startup. Each pad and object currently has one collision shape/material;
-the term requires this to identify the contact's friction coefficient.
-
-The COM uses `object.data.root_com_pos_w`, including the randomized COM offset,
-in the same world frame as the contacts. For the Euclidean distance `d_i` from
-COM to each solid, infinite cone:
+The two infinite lines connect **thumb–middle** and **index–ring** fingertip
+elastomer link origins from `hand.data.body_pos_w`. They remain defined even
+when no pad contacts the object. COM comes from `object.data.root_com_pos_w`, including
+the randomized COM offset, in the same world frame. With `graspCom.projected`
+enabled (the default), normalize the cross product of the two line directions
+to obtain their common perpendicular `n` when `|u_0 × u_1| > 0.2`. Otherwise
+use the world-Z unit vector `(0, 0, 1)`:
 
 ```text
-distance_thumb_middle = max(d_thumb, d_middle)
-distance_index_ring = max(d_index, d_ring)
-cost_pair = clamp(distance_pair / distanceScale, 0, 1)
-cost = min(cost_thumb_middle, cost_index_ring)
-reward = comFrictionConePenaltyScale * cost
+s_i = dot(midpoint_i - COM, n)
+radius = graspCom.objectRadius * per_environment_object_scale
+cost = clamp(s_0 * s_1 / max(radius**2, 1e-12), 0, 1)
+reward = graspComPenaltyScale * cost
 ```
 
-The reward is **zero if COM lies in at least one pair's intersection**, including
-the boundary. Outside, it varies continuously with distance and saturates when
-both pair distances reach `env.comFrictionCone.distanceScale` (default 0.02 m).
-Each pair's maximum cone distance measures constraint violation; it is not the
-Euclidean distance to the intersection itself. Cone apices and points behind
-the cone are handled without normalizing the contact-to-COM vector.
+This penalizes same-side projections, with zero cost when COM projects between
+the two pair midpoints or onto either boundary. It constrains only the chosen
+projection direction: COM can lie outside the fingertip polygon with zero cost.
+When the common normal is used, intersecting lines incur zero cost for any COM
+in their plane.
+The dimensionless cost saturates at one, so the added reward lies between
+`graspComPenaltyScale` and zero.
 
-Both contacts in a pair need finite positions/forces and a normal-force
-magnitude strictly above `env.comFrictionCone.minContactForce` (default 0.01 N).
-Missing/weak contacts give that pair cost one. When neither pair has valid
-contacts, the full penalty applies. Contact-validity gates remain discrete, as in the antipodal term;
-the geometric distance cost is continuous for valid contacts. This uses the
-same average-contact approximation as the antipodal term.
+For nearly parallel lines (`|u_0 × u_1| <= 0.2`), the world-Z fallback gives
+`s_i = midpoint_i.z - COM.z`. COM above both midpoint heights or below both
+incurs a cost; COM between the heights incurs zero cost. Horizontal COM motion
+alone does not affect this fallback. This intentionally anchors the fallback
+to gravity for downward falls and upward escape. Object orientation is not an
+input to the penalty.
 
-Contact positions are tracked when this term alone is enabled. Logged batch
-means are `com_friction_cone_penalty`, `com_friction_cone_satisfied`,
-`com_friction_cone_satisfied_thumb_middle`, and
-`com_friction_cone_satisfied_index_ring`.
+World Z need not be perpendicular to either line, so this fallback measures
+midpoint height offsets rather than shortest COM-to-line distances. The
+nonparallel branch still follows the common normal, which need not be vertical.
+The switch at `0.2` is discrete. Setting `graspCom.projected=False` uses the
+unprojected dot product of the two shortest COM-to-line vectors for all samples.
+
+`graspCom.objectRadius` is a configurable nominal radius in meters at object
+scale 1 (default 0.04 m), multiplied by each environment's actual startup
+scale. For non-spherical objects, set it to a characteristic radius of the
+unscaled asset; it is not inferred from the mesh. Doubling this radius quarters
+the normalized score before clamping, for unchanged geometry.
+
+All four fingertip positions must be finite, and both pair lines must be longer
+than 1 micrometer. COM and radius must be finite, with positive radius.
+Invalid samples produce zero cost and are excluded from satisfaction flags.
+The penalty does not require contact forces or antipodal alignment.
+
+This term alone does not enable contact-position tracking. Logged batch means
+are `grasp_com_penalty`, `grasp_com_valid`, and `grasp_com_satisfied`
+(valid geometry with zero cost).
 
 ```bash
-bash scripts/train_s1.sh 0 42 com_friction_cone_run \
-  task.env.reward.comFrictionConePenaltyScale=-1.0 \
-  task.env.comFrictionCone.distanceScale=0.02
+bash scripts/train_s1.sh 0 42 grasp_com_run \
+  task.env.reward.graspComPenaltyScale=-1.0 \
+  task.env.graspCom.objectRadius=0.04
 ```
 
 ### Grasp-quality experiment
@@ -216,8 +222,8 @@ not save environment state. No rotation multiplier or object-size normalization
 is applied. The paper does not specify a numerical outer weight; the experiment
 below uses `graspQualityRewardScale=1.0`. Its default is zero for compatibility.
 
-Contact positions are tracked when this term, the antipodal penalty, or the COM
-friction-cone penalty is enabled. Privileged force
+Contact positions are tracked when this term or the antipodal penalty is
+enabled. Privileged force
 observations and physical friction remain enabled when their reward scales
 are zero. Logged means include `grasp_quality`, `grasp_quality_reward`,
 `grasp_quality_contact_count`, `grasp_quality_scale`, and
