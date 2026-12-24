@@ -262,6 +262,72 @@ only after the archive is complete. An interrupted episode keeps `.inprogress`,
 images, `depth_frames/*.npy`, and sample JSON journals for manual recovery; it is
 not automatically resumed or considered complete. Cancel removes that episode.
 
+## Testing ArUco markers on the lemon
+
+The [A4 marker sheet](../output/pdf/feelsight_lemon_aruco.pdf) uses OpenCV
+`DICT_4X4_50`. ID 0 stays on the palm. The GUI still records raw images and
+leaves `object.pose` as NaN. Test visibility before calibrating a full set.
+
+1. Print at **100% / Actual size** on thin matte white adhesive paper. Verify the
+   50 mm ruler. Start with set A (IDs 1–12). Each black square measures 12 mm
+   across, with a 2 mm white margin on all sides. At the recorded focal length
+   of 615 px and a surface depth of 315 mm, it spans about 23 px head-on
+   (`fx * side / depth`), or only 16 px across the compressed direction at 45°.
+   The palm calibration tool requires 40 px per edge and a stationary reference.
+   Leave that calibration separate.
+2. For a lemon close to the unscaled YCB mesh (about 69 × 54 × 54 mm), center
+   two bands about 12 mm either side of the midpoint along the long axis.
+   Stagger them by half a spacing as shown on the sheet. Skip the tips and
+   frequent DIGIT contact areas. Try a single sticker first. On this mesh the
+   surface typically drops about 1.2 mm from the center tangent plane to a
+   12 mm black square's corners. Keep the codes flat and fixed. If they wrinkle,
+   try set B (9 mm) with a higher supported RGB resolution and recalibrate the
+   camera. Set C (15 mm) needs more flat space. Watch for slipping, changes in
+   grip and sticker edges in the tactile images.
+3. Remove unused tags from view. Record a short rotation at deployment speed,
+   save the episode, then run the following from the repository root with the
+   actual episode path. Use `--size-mm 9` or `--size-mm 15` for the other sets.
+
+```bash
+python3 scripts/feelsight_lemon_markers.py check data/feelsight_real/ycb_014_lemon/04
+```
+
+The check counts frames with zero, one or multiple distinct IDs from the chosen
+set. It reads the front JPEGs without modifying the recording. Frequent gaps
+call for a better view, more light to reduce motion blur, or a second synchronized
+camera. The optional `sheet` command regenerates the PDF using ReportLab.
+
+### From detections to pseudo-ground-truth poses
+
+The printed diagram is a placement suggestion. Each mounted corner needs a
+measured 3D position in a shared object frame. One way is to fix the marked
+lemon beside a metric calibration board and photograph both from overlapping
+calibrated viewpoints. Use the board to recover camera poses, triangulate the
+four outer black corners per ID in decoded order, and check reprojection on
+held-out views. Register this map to the mesh frame at the physical scale for
+YCB comparisons. Repeat if a tag moves.
+
+For each saved RGB image, use its intrinsics and distortion to fit a single pose
+from all mapped corners with robust PnP, then refine the inliers. See
+[OpenCV's guide to 3D marker layouts](https://docs.opencv.org/4.13.0/db/da9/tutorial_aruco_board_detection.html).
+Convert the OpenCV object-to-camera result to hand-base coordinates in meters.
+
+```python
+T_base_object = data["realsense"]["front"]["pose"][i] @ np.diag([1, -1, -1, 1]) @ T_camera_cv_object
+```
+
+For a conservative first pass, require at least two well-separated, consistent
+tags. Check positive depth, per-tag reprojection errors, RGB-D alignment and
+temporal jumps. A single small planar tag can give ambiguous rotations. Keep
+timestamps, inlier IDs, residuals and a validity mask alongside the poses in a
+separate file. Leave rejected frames unlabeled. The visibility check does not
+implement this calibration or pose fit.
+
+If stickers alter contacts or the RGB model could learn to read the labels,
+consider synchronized multi-view RGB-D tracking with a measured mesh.
+[FeelSight used three views for its reference trajectory](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2025/Archive/EECS-2025-158.pdf#page=89).
+For a nearly symmetric lemon, verify rotation about the long axis independently.
+
 ## Validation
 
 ```bash

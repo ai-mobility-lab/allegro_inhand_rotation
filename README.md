@@ -345,10 +345,18 @@ stages, includes early failures, and defaults to a 1% active-pixel threshold.
 # 2단계 (Student 정책)
 ./scripts/vis_s2.sh my_experiment  # RUN_NAME
 
+# 손과 물체를 측면에서 보고 물체의 높이와 두 기준선을 함께 표시합니다.
+./scripts/vis_s1.sh my_experiment --num_envs 1 --height-lines
+
+# 레몬이 기존 기준선 아래로 내려간 뒤에도 회복하는지 확인합니다.
+./scripts/vis_s1.sh my_experiment --num_envs 1 --height-lines recovery
+
 # 같은 단계의 설정 파일이 여러 개이면 출력된 경로 중 하나를 지정합니다.
 ./scripts/vis_s1.sh my_experiment --training_config \
   outputs/LeftAllegroHandDigitContactHora/my_experiment/config_12211602_ba152b7.yaml
 ```
+
+`--height-lines`는 두 단계 모두에서 0번 환경을 보여 줍니다. 파란 실선은 리셋 판정에 쓰는 물체 루트의 현재 높이이고, 주황 점선은 저장된 리셋 높이(레몬은 625 mm), 보라 점선은 회복 실험의 590 mm입니다. 높이는 환경 원점 기준입니다. 기본 리셋 조건은 그대로 유지되며 `--height-lines recovery`를 지정한 경우에만 재생 중 리셋 높이를 590 mm로 변경합니다. 학습 설정과 체크포인트는 바뀌지 않습니다.
 
 <p align="center">
   <img src="./materials/vis.gif" width="60%"/>

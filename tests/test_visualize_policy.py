@@ -8,7 +8,19 @@ import unittest
 from omegaconf import OmegaConf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from visualize_policy import load_visualization_config
+from visualize_policy import height_levels, height_overlay, load_visualization_config
+
+
+class HeightGuideTests(unittest.TestCase):
+    def test_normal_keeps_the_saved_reset_and_only_recovery_changes_it(self):
+        for saved in (0.625, 0.645):
+            with self.subTest(saved=saved):
+                self.assertEqual(height_levels(saved, "normal"), (saved, 0.590))
+                self.assertEqual(height_levels(saved, "recovery"), (0.590, saved))
+
+    def test_disabled_overlay_needs_no_viewport(self):
+        with height_overlay(None, 0.625, None):
+            pass
 
 
 class VisualizationConfigTests(unittest.TestCase):
