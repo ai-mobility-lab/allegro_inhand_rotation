@@ -29,6 +29,30 @@ found, discovery stops with an error. Use
 `--training_config /path/to/config_<training-run>.yaml` to bypass discovery.
 If provided, `--task` must match the snapshot's task.
 
+To evaluate all `best.pth` checkpoints under
+`outputs/LeftAllegroHandDigitContactHora`, excluding any directory with `backup`
+in its name, use the batch launcher:
+
+```bash
+bash scripts/eval_all_best.sh --dry-run 0 1
+bash scripts/eval_all_best.sh 0 1
+```
+
+Omit GPU IDs to use all GPUs reported by `nvidia-smi`. Leave
+`CUDA_VISIBLE_DEVICES` unset; the launcher passes each GPU index through
+IsaacLab's `--device cuda:N`. Each GPU evaluates its assigned checkpoints
+sequentially, while GPUs run concurrently. Both stages are included, using each
+checkpoint's saved object and grasp-cache settings and the override
+`task.env.reset_height_threshold=0.590`. Other evaluation settings retain
+`eval.sh` defaults (25 environments, 100 episodes, 600 steps).
+
+Each invocation saves results in
+`outputs/evaluation/results/batch_<timestamp>_<pid>/stage<N>/<run>/`, preserving
+existing evaluations. Per-checkpoint logs are in the batch's
+`logs/stage<N>/<run>.log`. Failures do not stop other evaluations; the launcher
+returns a nonzero exit status if any evaluation failed. A dry run prints commands
+without starting IsaacLab or creating output directories.
+
 The hand URDF and grasp-cache name also come from that snapshot. DIGIT training
 supports `task.env.asset.handVariant=custom` (default) or `neuralfeels`, with
 separate caches for the two thumb-tip orientations. See the

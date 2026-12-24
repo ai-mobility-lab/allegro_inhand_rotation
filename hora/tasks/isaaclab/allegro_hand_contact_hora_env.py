@@ -22,6 +22,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             raise ValueError("Contact Hora requires four fingertip elastomer links")
         self.contact_force_max = float(env_cfg["contact"]["forceMax"])
         self.min_contact_force = float(env_cfg["contact"].get("minContactForce", 0.01))
+        self._setup_contact_priv_info(env_cfg)
         self.contact_reward_scale = float(env_cfg["reward"]["fingertipContactRewardScale"])
         self.friction_force_max = float(env_cfg["contact"]["frictionForceMax"])
         self.friction_reward_scale = float(env_cfg["reward"]["fingertipFrictionRewardScale"])
@@ -109,28 +110,55 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             for sensor in self.fingertip_contact_sensors
         ], dim=1)
 
+    def _setup_contact_priv_info(self, env_cfg):
+        """Select the layouts defined in outputs/evaluation/analysis/obs_variants.md."""
+        # (dimension, binary threshold or None for raw forces, distance source)
+        variants = {
+            "obs0_17": (17, 0.01, "body_pos_w"),
+            "obs1_17": (17, None, "body_com_pos_w"),
+            "obs2_17": (17, 0.1, "body_com_pos_w"),
+            "obs3_17": (17, None, "body_pos_w"),
+            "obs4_17": (17, 0.1, "body_pos_w"),
+            "obs_21": (21, None, None),
+        }
+        variant = env_cfg.get("privInfo", {}).get("contactVariant")
+        self.priv_contact_threshold = self.min_contact_force
+        self.priv_distance_source = "body_pos_w"
+        if variant is None:
+            # Older configs select their layout solely through privInfoDim.
+            return
+        if not isinstance(variant, str) or variant not in variants:
+            raise ValueError(
+                "privInfo.contactVariant must be null or one of: " + ", ".join(variants)
+            )
+        dimension, threshold, distance_source = variants[variant]
+        if env_cfg["hora"]["privInfoDim"] != dimension:
+            raise ValueError(
+                f"privInfo.contactVariant={variant} requires hora.privInfoDim={dimension}"
+            )
+        self.priv_contact_threshold = threshold
+        self.priv_distance_source = distance_source
+
     def _get_observations(self):
         obs = super()._get_observations()
         # Keep policy observations and proprioceptive history unchanged. Stage 2
         # uses these contact features only for its privileged teacher's adaptation target.
-        # Populate only the configured features: object-only (9), friction (13),
-        # contact indicators and distances (17), normal forces (21), or normal
+        # Populate only the configured features: object-only (9), distances (13),
+        # contact features and distances (17), normal forces (21), or normal
         # forces plus friction (25).
         if self.priv_info_buf.shape[1] == 13:
-            # self.priv_info_buf[:, 9:13] = self._fingertip_object_friction_forces().norm(dim=-1)
             # Distances in meters from the object root to the elastomer centers.
             fingertip_pos_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
             self.priv_info_buf[:, 9:13] = (
                 fingertip_pos_w - self.object.data.root_pos_w[:, None]
             ).norm(dim=-1)
         if self.priv_info_buf.shape[1] == 17:
-            contact = self._fingertip_object_forces().norm(dim=-1) > self.min_contact_force
+            contact = self._fingertip_object_forces().norm(dim=-1)
+            if self.priv_contact_threshold is not None:
+                contact = contact > self.priv_contact_threshold
             self.priv_info_buf[:, 9:13] = contact.to(self.priv_info_buf.dtype)
-            # self.priv_info_buf[:, 9:13] = self._fingertip_object_forces().norm(dim=-1)
-            # Distances in meters from the object root to the elastomer link origins.
-            fingertip_pos_w = self.hand.data.body_pos_w[:, self.fingertip_body_ids]
-            # Distances in meters from the object root to the elastomer centers.
-            # fingertip_pos_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
+            # Distances remain available even for pads without contact.
+            fingertip_pos_w = getattr(self.hand.data, self.priv_distance_source)[:, self.fingertip_body_ids]
             self.priv_info_buf[:, 13:17] = (
                 fingertip_pos_w - self.object.data.root_pos_w[:, None]
             ).norm(dim=-1)

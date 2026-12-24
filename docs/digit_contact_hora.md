@@ -21,8 +21,62 @@ contacts with the ground and hand. Each pad has a contact sensor with
 the observation uses the norm of each pad's resultant vector. Pairs without
 contact contribute zero, including sensor outputs represented by NaN.
 
-Set `env.hora.privInfoDim=17` for nine object properties (`0:9`), four binary
-contact indicators (`9:13`), and four fingertip distances (`13:17`), in the same
+Select a named layout with `env.privInfo.contactVariant` and set
+`env.hora.privInfoDim` to its matching dimension. A mismatched dimension or
+unknown name raises an error before simulation initialization.
+
+| Variant | Dimension | Contact features | Distance target |
+| --- | --- | --- | --- |
+| `obs0_17` | 17 | Binary mask, force norm > 0.01 N | Elastomer link origin |
+| `obs1_17` | 17 | Force norm (N) | Elastomer center |
+| `obs2_17` | 17 | Binary mask, force norm > 0.1 N | Elastomer center |
+| `obs3_17` | 17 | Force norm (N) | Elastomer link origin |
+| `obs4_17` | 17 | Binary mask, force norm > 0.1 N | Elastomer link origin |
+| `obs_21` | 21 | Flattened world-frame normal force xyz (N) | None |
+
+The 17-value layouts use `9:13` for contact features and `13:17` for distances.
+`obs_21` uses `9:21` for xyz forces grouped by finger. All retain the existing
+object values at `0:9` and respect the `privInfo.enableObj*` switches.
+Named variants use the fixed thresholds above, independently of
+`env.contact.minContactForce`. Centers use `hand.data.body_com_pos_w`, origins
+use `hand.data.body_pos_w`, and all distances are measured from
+`object.data.root_pos_w`, including pads without contact.
+
+For example, append these overrides to a contact-task training command:
+
+```bash
+task.env.privInfo.contactVariant=obs2_17 task.env.hora.privInfoDim=17
+```
+
+For vector forces, use `task.env.privInfo.contactVariant=obs_21` together with
+`task.env.hora.privInfoDim=21`. Use the same variant for stage 1 and its stage 2
+teacher; variants with equal dimensions still have different feature semantics.
+
+To migrate existing saved configs using the observation label in their run folder:
+
+```bash
+# Preview all active contact-task runs, then write the changes.
+python3 scripts/migrate_contact_priv_info.py
+python3 scripts/migrate_contact_priv_info.py --apply
+```
+
+An optional directory argument limits migration to one run or another parent
+directory. The script finds `config.yaml` and `config_*.yaml` (also `.yml`),
+including snapshots beside stage checkpoints, and adds `task.env.privInfo.contactVariant`.
+It preserves YAML formatting, comments, object flags, and Hydra interpolations;
+each changed file gets an original copy ending in `.priv-info.bak`.
+Existing dimensions must match the folder label. Conflicting selectors or
+dimensions stop migration before writing. Repeated runs leave migrated files alone.
+Directories containing `backup` are excluded unless `--include-backups` is used.
+Unlabeled runs and ambiguous older labels such as `obs_17` are skipped: their
+contact semantics cannot be inferred from the dimension alone.
+
+With `env.privInfo.contactVariant=null` (the default, also used for saved configs
+without the selector), dimension-based behavior is preserved: 9 gives only object
+values, 13 adds center distances, 21 adds normal xyz forces, and 25 additionally
+adds friction magnitudes. Set `env.hora.privInfoDim=17` for nine object properties
+(`0:9`), four binary contact indicators (`9:13`), and four fingertip distances
+(`13:17`), in the same
 finger order. An indicator is 1 when the pad's object-filtered normal force
 magnitude exceeds `env.contact.minContactForce` (default 0.01 N), otherwise 0.
 The threshold must be finite and nonnegative. Distances are Euclidean distances

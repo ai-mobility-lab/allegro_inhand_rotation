@@ -6,12 +6,14 @@ name: LeftAllegroHandDigitContactHora
 env:
   reset_height_threshold: 0.590
   hora:
-    # 9 object values + 12 world-frame normal forces + 4 friction magnitudes (N).
+    # Match privInfo.contactVariant: obs0_17..obs4_17 -> 17; obs_21 -> 21.
+    # With contactVariant=null: 9 object-only, 13 center distances,
+    # 17 binary contacts + origin distances, 21 normal xyz, 25 normal xyz + friction.
     privInfoDim: 9
-    # privInfoDim: 21
-    # privInfoDim: 25
-    # privInfoDim: 13
-    # privInfoDim: 17  # 9 object values + 4 binary contacts + 4 fingertip distances (m)
+  privInfo:
+    # null preserves dimension-based layouts and contact.minContactForce.
+    # Named variants use fixed thresholds from docs/digit_contact_hora.md.
+    contactVariant: null  # obs0_17, obs1_17, obs2_17, obs3_17, obs4_17, obs_21
   contact:
     minContactForce: 0.01  # N; binary contact requires normal force above this
     forceMax: 1.0  # N; per-pad continuous contact score saturates at here
