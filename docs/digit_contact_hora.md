@@ -133,61 +133,48 @@ bash scripts/train_s1.sh 0 42 antipodal_run \
 
 ### Grasp COM penalty
 
-`env.reward.graspComPenaltyScale` adds a penalty based on the object COM's
-position relative to the two fingertip-pair lines. It must be non-positive;
-`0.0` disables it. Saved configs without this setting keep it
-disabled. The term is independent of rotation speed and the antipodal penalty.
+Set `env.reward.graspComPenaltyScale` to a negative value to enable contact
+tracking and add `graspComPenaltyScale * cost` to the reward. The default
+of zero disables the term. Rotation speed and antipodal alignment do not
+affect it.
 
-The two infinite lines connect **thumb–middle** and **index–ring** fingertip
-elastomer link origins from `hand.data.body_pos_w`. They remain defined even
-when no pad contacts the object. COM comes from `object.data.root_com_pos_w`, including
-the randomized COM offset, in the same world frame. With `graspCom.projected`
-enabled (the default), normalize the cross product of the two line directions
-to obtain their common perpendicular `n` when `|u_0 × u_1| > 0.2`. Otherwise
-use the world-Z unit vector `(0, 0, 1)`:
+Each pad contributes its average world-frame object contact point from
+`contact_pos_w`. A **thumb–middle** or **index–ring** pair defines an infinite
+line when both points are finite and more than 1 micrometer apart. Missing
+contacts are NaN. The COM comes from `object.data.root_com_pos_w` and includes
+the randomized COM offset.
+
+**Both pairs.** With `graspCom.projected=True` (the default), use the unit
+normal `n` to both lines when the cross product of their unit directions has
+magnitude greater than 0.2. For nearly parallel lines at or below that
+threshold, use world +Z instead.
 
 ```text
-s_i = dot(midpoint_i - COM, n)
 radius = graspCom.objectRadius * per_environment_object_scale
+s_i = dot(midpoint_i - COM, n)
 cost = clamp(s_0 * s_1 / max(radius**2, 1e-12), 0, 1)
-reward = graspComPenaltyScale * cost
 ```
 
-This penalizes same-side projections, with zero cost when COM projects between
-the two pair midpoints or onto either boundary. It constrains only the chosen
-projection direction: COM can lie outside the fingertip polygon with zero cost.
-When the common normal is used, intersecting lines incur zero cost for any COM
-in their plane.
-The dimensionless cost saturates at one, so the added reward lies between
-`graspComPenaltyScale` and zero.
+The cost is zero when the COM projects between the pair midpoints or onto
+either boundary. The world-Z fallback compares midpoint heights, so lateral
+motion alone has no effect. Setting `graspCom.projected=False` uses the dot
+product of the two shortest COM-to-line vectors in place of `s_0 * s_1`.
 
-For nearly parallel lines (`|u_0 × u_1| <= 0.2`), the world-Z fallback gives
-`s_i = midpoint_i.z - COM.z`. COM above both midpoint heights or below both
-incurs a cost; COM between the heights incurs zero cost. Horizontal COM motion
-alone does not affect this fallback. This intentionally anchors the fallback
-to gravity for downward falls and upward escape. Object orientation is not an
-input to the penalty.
+**One pair.** Let `v` point from the COM to the closest point on the contact
+line. For either projection setting, `cost = clamp(v.z / radius, 0, 1)**2`.
+The cost is zero at or below the COM and increases quadratically above it,
+reaching one at a vertical separation of one radius.
 
-World Z need not be perpendicular to either line, so this fallback measures
-midpoint height offsets rather than shortest COM-to-line distances. The
-nonparallel branch still follows the common normal, which need not be vertical.
-The switch at `0.2` is discrete. Setting `graspCom.projected=False` uses the
-unprojected dot product of the two shortest COM-to-line vectors for all samples.
+**No pair.** The cost is one, including when two pads touch the object but
+belong to different pairs.
 
-`graspCom.objectRadius` is a configurable nominal radius in meters at object
-scale 1 (default 0.04 m), multiplied by each environment's actual startup
-scale. For non-spherical objects, set it to a characteristic radius of the
-unscaled asset; it is not inferred from the mesh. Doubling this radius quarters
-the normalized score before clamping, for unchanged geometry.
+`graspCom.objectRadius` defaults to 0.04 m at object scale 1. For non-spherical
+objects, choose a characteristic radius of the unscaled asset. With at least
+one line, a nonfinite COM or a nonfinite or nonpositive radius gives zero cost.
 
-All four fingertip positions must be finite, and both pair lines must be longer
-than 1 micrometer. COM and radius must be finite, with positive radius.
-Invalid samples produce zero cost and are excluded from satisfaction flags.
-The penalty does not require contact forces or antipodal alignment.
-
-This term alone does not enable contact-position tracking. Logged batch means
-are `grasp_com_penalty`, `grasp_com_valid`, and `grasp_com_satisfied`
-(valid geometry with zero cost).
+The logged batch means are `grasp_com_penalty` (scaled reward contribution),
+`grasp_com_valid` (at least one line and valid COM and radius), and
+`grasp_com_satisfied` (valid geometry with zero cost).
 
 ```bash
 bash scripts/train_s1.sh 0 42 grasp_com_run \

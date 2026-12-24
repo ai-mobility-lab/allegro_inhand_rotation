@@ -12,7 +12,7 @@ env:
     # privInfoDim: 13
     privInfoDim: 17  # 9 object values + 4 binary contacts + 4 fingertip distances (m)
   contact:
-    minContactForce: 0.01  # N; binary contact requires normal force above this
+    minContactForce: 0.1  # N; binary contact requires normal force above this
     forceMax: 1.0  # N; per-pad continuous contact score saturates at here
     frictionForceMax: 1.0  # N; per-pad continuous friction score saturates at here
   graspQuality:
@@ -22,10 +22,10 @@ env:
     targetMagnitude: 0.1
     emaDecay: 0.97
   antipodal:
-    angleToleranceDeg: 10.0  # each normal must align with the contact line
+    angleToleranceDeg: 30.0  # each normal must align with the contact line
     minContactForce: 0.01  # N; each pad's normal force must exceed this
   graspCom:
-    # Geometry uses fingertip link origins, including pads without object contact.
+    # Each line joins two object contact points. One pair uses world Z, none gives maximum cost.
     projected: True  # common-normal projections; near-parallel lines use world Z
     objectRadius: 0.04  # m at object scale 1; multiplied by each environment's object scale
   reward:

@@ -302,7 +302,14 @@ Runs 10,240 parallel environments in headless mode to measure success rates and 
 
 #### Visualization (Visual Inspection)
 
-Renders 64 environments with GUI to visually inspect policy behavior. Most randomizations are disabled for clearer observation.
+`scripts/visualize_policy.py` opens 2 environments for stage 1 and 64 for stage 2 by default.
+It keeps scale randomization enabled and disables mass, center of mass, friction, PD gain randomization and external force disturbances.
+
+Each script loads `stage1_nn/best.pth` or `stage2_nn/best.pth` under
+`outputs/LeftAllegroHandDigitContactHora/<RUN_NAME>/`. It looks for `config.yaml` and
+`config_*.yaml` beside the checkpoint first, then in the run folder. It matches
+`train.algo` to `PPO` for stage 1 or `ProprioAdapt` for stage 2. Visualization
+leaves the run folder unchanged, including logs and TensorBoard files.
 
 ```bash
 # Stage 1 (Teacher policy)
@@ -310,6 +317,10 @@ Renders 64 environments with GUI to visually inspect policy behavior. Most rando
 
 # Stage 2 (Student policy)
 ./scripts/vis_s2.sh my_experiment  # RUN_NAME
+
+# If multiple snapshots match the stage, pass one of the listed paths.
+./scripts/vis_s1.sh my_experiment --training_config \
+  outputs/LeftAllegroHandDigitContactHora/my_experiment/config_12211602_ba152b7.yaml
 ```
 
 <p align="center">

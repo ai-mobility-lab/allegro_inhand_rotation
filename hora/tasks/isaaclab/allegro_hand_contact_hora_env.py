@@ -79,6 +79,11 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
 
     def _setup_scene(self):
         super()._setup_scene()
+        self.track_contact_points = (
+            self.grasp_quality_reward_scale > 0
+            or self.antipodal_penalty_scale < 0
+            or self.grasp_com_penalty_scale < 0
+        )
         # Filtering supports one sensor body to many targets: use one per pad.
         self.fingertip_contact_sensors = []
         for i, link_name in enumerate(self.fingertip_link_names):
@@ -87,9 +92,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
                 filter_prim_paths_expr=["/World/envs/env_.*/Object"],
                 update_period=0.0,
                 track_friction_forces=True,
-                track_contact_points=(
-                    self.grasp_quality_reward_scale > 0 or self.antipodal_penalty_scale < 0
-                ),
+                track_contact_points=self.track_contact_points,
                 max_contact_data_count_per_prim=16,
             ))
             self.scene.sensors[f"fingertip_contact_{i}"] = sensor
@@ -114,12 +117,20 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         # contact indicators and distances (17), normal forces (21), or normal
         # forces plus friction (25).
         if self.priv_info_buf.shape[1] == 13:
-            self.priv_info_buf[:, 9:13] = self._fingertip_object_friction_forces().norm(dim=-1)
+            # self.priv_info_buf[:, 9:13] = self._fingertip_object_friction_forces().norm(dim=-1)
+            # Distances in meters from the object root to the elastomer centers.
+            fingertip_pos_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
+            self.priv_info_buf[:, 9:13] = (
+                fingertip_pos_w - self.object.data.root_pos_w[:, None]
+            ).norm(dim=-1)
         if self.priv_info_buf.shape[1] == 17:
             contact = self._fingertip_object_forces().norm(dim=-1) > self.min_contact_force
             self.priv_info_buf[:, 9:13] = contact.to(self.priv_info_buf.dtype)
+            # self.priv_info_buf[:, 9:13] = self._fingertip_object_forces().norm(dim=-1)
             # Distances in meters from the object root to the elastomer link origins.
             fingertip_pos_w = self.hand.data.body_pos_w[:, self.fingertip_body_ids]
+            # Distances in meters from the object root to the elastomer centers.
+            # fingertip_pos_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
             self.priv_info_buf[:, 13:17] = (
                 fingertip_pos_w - self.object.data.root_pos_w[:, None]
             ).norm(dim=-1)
@@ -161,12 +172,18 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         self.extras["fingertip_friction_reward"] = friction_reward.mean()
 
         reward = reward + contact_reward + friction_reward
-        if self.grasp_quality_reward_scale > 0:
-            reward = reward + self._grasp_quality_reward()
-        if self.antipodal_penalty_scale < 0:
-            reward = reward + self._antipodal_penalty(contact_forces)
-        if self.grasp_com_penalty_scale < 0:
-            reward = reward + self._grasp_com_penalty()
+        if self.track_contact_points:
+            # One average per pad/object pair, NaN when the pad has no contact.
+            positions_w = torch.stack([
+                sensor.data.contact_pos_w[:, 0, 0]
+                for sensor in self.fingertip_contact_sensors
+            ], dim=1)
+            if self.grasp_quality_reward_scale > 0:
+                reward = reward + self._grasp_quality_reward(positions_w)
+            if self.antipodal_penalty_scale < 0:
+                reward = reward + self._antipodal_penalty(positions_w, contact_forces)
+            if self.grasp_com_penalty_scale < 0:
+                reward = reward + self._grasp_com_penalty(positions_w)
         # Match the base environment's fall termination; timeouts alone incur no penalty.
         fell = self.object_pos[:, -1] < self.reset_z_threshold
         self.extras["object_fell"] = fell.float().mean()
@@ -175,11 +192,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         reward = reward + fall_penalty
         return reward
 
-    def _antipodal_penalty(self, contact_forces):
-        positions_w = torch.stack([
-            sensor.data.contact_pos_w[:, 0, 0]
-            for sensor in self.fingertip_contact_sensors
-        ], dim=1)
+    def _antipodal_penalty(self, positions_w, contact_forces):
         cost, pairs_satisfied = antipodal_grasp_penalty(
             positions_w, contact_forces, self.antipodal_cos_tolerance,
             self.antipodal_min_contact_force,
@@ -191,9 +204,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
             self.extras[f"antipodal_satisfied_{pair_name}"] = pairs_satisfied[:, i].float().mean()
         return penalty
 
-    def _grasp_com_penalty(self):
-        # Link origins remain defined when a pad is not touching the object.
-        positions_w = self.hand.data.body_com_pos_w[:, self.fingertip_body_ids]
+    def _grasp_com_penalty(self, positions_w):
         cost, valid = grasp_com_penalty(
             positions_w, self.object.data.root_com_pos_w,
             self.grasp_com_object_radii, projected=self.grasp_com_projected,
@@ -204,13 +215,7 @@ class AllegroHandContactHoraEnv(AllegroHandHoraEnv):
         self.extras["grasp_com_satisfied"] = (valid & (cost == 0.0)).float().mean()
         return penalty
 
-    def _grasp_quality_reward(self):
-        # One averaged contact point per pad/object pair; no-contact pairs are
-        # NaN. The filter has exactly one rigid object, excluding hand/ground.
-        positions_w = torch.stack([
-            sensor.data.contact_pos_w[:, 0, 0]
-            for sensor in self.fingertip_contact_sensors
-        ], dim=1)
+    def _grasp_quality_reward(self, positions_w):
         active = torch.isfinite(positions_w).all(dim=-1)
         relative_w = torch.where(
             active.unsqueeze(-1), positions_w - self.object.data.root_com_pos_w[:, None], 0.0

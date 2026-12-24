@@ -79,13 +79,33 @@ train:
         self.assertEqual(find_training_config(self.checkpoint), self.source)
         local = self.checkpoint.parent / "config.yaml"
         local.write_bytes(self.source.read_bytes())
-        self.assertEqual(find_training_config(self.checkpoint), local)
+        self.assertEqual(find_training_config(self.checkpoint, stage=1), local)
+
+    def test_stage_selects_matching_snapshot_in_shared_run(self):
+        adapt = self.run / "config_11260000_abcdef.yaml"
+        adapt.write_text(self.source.read_text().replace("algo: PPO", "algo: ProprioAdapt"))
+        self.assertEqual(find_training_config(self.checkpoint, stage=1), self.source)
+        self.assertEqual(find_training_config(self.checkpoint, stage=2), adapt)
+        self.assertEqual(find_training_config(self.checkpoint, self.source, stage=2), self.source)
+
+    def test_skips_wrong_stage_beside_checkpoint_and_reads_nested_algo(self):
+        local = self.checkpoint.parent / "config.yaml"
+        saved = OmegaConf.load(self.source)
+        del saved.train.algo
+        saved.task.train = {"algo": "ProprioAdapt"}
+        OmegaConf.save(saved, local)
+        self.assertEqual(find_training_config(self.checkpoint, stage=1), self.source)
+        self.assertEqual(find_training_config(self.checkpoint, stage=2), local)
+
+    def test_wrong_stage_alone_does_not_match(self):
+        with self.assertRaisesRegex(ValueError, "No training config.*stage 2.*ProprioAdapt"):
+            find_training_config(self.checkpoint, stage=2)
 
     def test_ambiguous_config_requires_explicit_selection(self):
         other = self.run / "config_11260000_abcdef.yaml"
         other.write_bytes(self.source.read_bytes())
-        with self.assertRaisesRegex(ValueError, "Multiple training configs"):
-            find_training_config(self.checkpoint)
+        with self.assertRaisesRegex(ValueError, "Multiple training configs.*stage 1.*PPO"):
+            find_training_config(self.checkpoint, stage=1)
         self.assertEqual(find_training_config(self.checkpoint, self.source), self.source)
 
     def test_missing_config_does_not_fall_back_to_repository(self):

@@ -21,12 +21,13 @@ bash ~/lib/IsaacLab/isaaclab.sh -p scripts/evaluate_policy.py \
 For stage 2, use `--stage 2` and the corresponding `stage2_nn/best.pth`
 checkpoint. The evaluator loads the **saved training configuration**, searching
 for `config.yaml` or `config_*.yaml` first beside the checkpoint, then in its
-parent run directory. Model and task settings come from that snapshot.
-If multiple snapshots exist in the selected directory, or the snapshot is stored
-elsewhere, specify `--training_config /path/to/config_<training-run>.yaml`.
-Missing or ambiguous snapshots produce an error rather than silently choosing
-different training settings. `--task` is optional; when provided it must match
-the snapshot's task.
+parent run directory. In each directory it checks `train.algo` (or
+`task.train.algo` if absent) for `PPO` with `--stage 1` (default) or
+`ProprioAdapt` with `--stage 2`. Both snapshots can share a run directory.
+If multiple snapshots match the same stage in one directory or no match is
+found, discovery stops with an error. Use
+`--training_config /path/to/config_<training-run>.yaml` to bypass discovery.
+If provided, `--task` must match the snapshot's task.
 
 The hand URDF and grasp-cache name also come from that snapshot. DIGIT training
 supports `task.env.asset.handVariant=custom` (default) or `neuralfeels`, with

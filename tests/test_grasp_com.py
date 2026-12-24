@@ -151,7 +151,45 @@ class GraspComTests(unittest.TestCase):
                 actual, _ = module.grasp_com_penalty(positions, com, radius * scale, projected)
                 torch.testing.assert_close(actual, (expected / scale.square()).clamp(max=1.))
 
-    def test_invalid_samples_are_zero_and_do_not_contaminate_batch(self):
+    def test_all_contact_combinations(self):
+        for device in DEVICES:
+            positions, com, radius = fingertips(device, 16)
+            com[:, 2] = -.02
+            expected = []
+            expected_valid = []
+            for mask in range(16):
+                for finger in range(4):
+                    if not mask & (1 << finger):
+                        positions[mask, finger] = float("nan")
+                thumb_middle = (mask & 0b1010) == 0b1010
+                index_ring = (mask & 0b0101) == 0b0101
+                expected_valid.append(thumb_middle or index_ring)
+                if thumb_middle and index_ring:
+                    expected.append(.75 * .25)
+                elif thumb_middle:
+                    expected.append(.75**2)
+                elif index_ring:
+                    expected.append(.25**2)
+                else:
+                    expected.append(1.)
+            for projected in (True, False):
+                cost, valid = module.grasp_com_penalty(positions, com, radius, projected)
+                torch.testing.assert_close(cost, cost.new_tensor(expected))
+                self.assertEqual(valid.tolist(), expected_valid)
+
+    def test_one_pair_squares_positive_height_of_closest_point(self):
+        for device in DEVICES:
+            positions, com, radius = fingertips(device, 4)
+            positions[:, [1, 3]] = float("nan")
+            # On z = x + .02, the point closest to the origin has z = .01.
+            positions[:, [0, 2], 2] = positions.new_tensor([-.02, .06])
+            com[:, 2] = com.new_tensor([0., .02, .04, -.10])
+            for projected in (True, False):
+                cost, valid = module.grasp_com_penalty(positions, com, radius, projected)
+                torch.testing.assert_close(cost, cost.new_tensor([.25**2, 0., 0., 1.]))
+                self.assertTrue(valid.all().item())
+
+    def test_invalid_inputs_and_degenerate_pairs_do_not_contaminate_batch(self):
         for device in DEVICES:
             for projected in (True, False):
                 positions, com, radius = fingertips(device, 13)
@@ -166,8 +204,8 @@ class GraspComTests(unittest.TestCase):
                 positions[11, 0] = positions[11, 2] + positions.new_tensor([1e-7, 0, 0])
                 positions[12] = float("nan")
                 cost, valid = module.grasp_com_penalty(positions, com, radius, projected)
-                self.assertEqual(valid.tolist(), [True] + [False] * 12)
-                torch.testing.assert_close(cost, cost.new_tensor([.5] + [0.] * 12))
+                self.assertEqual(valid.tolist(), [True] * 3 + [False] * 6 + [True] * 3 + [False])
+                torch.testing.assert_close(cost, cost.new_tensor([.5] + [0.] * 11 + [1.]))
 
     def test_random_geometry_against_scalar_reference(self):
         torch.manual_seed(42)

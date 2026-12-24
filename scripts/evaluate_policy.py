@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from hora.utils.rotation import validate_rotation_direction
 from hora.utils.hand_asset import normalize_digit_hand_config, validate_digit_hand_config
+from hora.utils.training_config import STAGE_ALGOS, find_training_config, register_resolvers
 
 
 def build_arg_parser():
@@ -31,7 +32,8 @@ def build_arg_parser():
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--training_config", type=Path,
                         help="Training YAML; otherwise discover config.yaml/config_*.yaml beside the checkpoint or in its run directory")
-    parser.add_argument("--stage", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--stage", type=int, choices=STAGE_ALGOS, default=1,
+                        help="Select the training snapshot and policy for stage 1 (PPO, default) or 2 (ProprioAdapt)")
     parser.add_argument("--num_episodes", type=int, default=100)
     parser.add_argument("--num_envs", type=int, default=1,
                         help="Parallel environments, each with four DIGIT cameras (default: 1)")
@@ -50,39 +52,12 @@ def build_arg_parser():
     return parser
 
 
-def find_training_config(checkpoint: Path, explicit: Path | None = None) -> Path:
-    if explicit is not None:
-        path = explicit.expanduser().resolve()
-        if not path.is_file():
-            raise ValueError(f"Training config does not exist: {path}")
-        return path
-    for directory in (checkpoint.parent, checkpoint.parent.parent):
-        candidates = sorted({path for pattern in ("config.yaml", "config_*.yaml")
-                             for path in directory.glob(pattern) if path.is_file()})
-        if len(candidates) == 1:
-            return candidates[0].resolve()
-        if len(candidates) > 1:
-            names = ", ".join(str(path) for path in candidates)
-            raise ValueError(f"Multiple training configs found: {names}. "
-                             "Select the checkpoint's training config with --training_config.")
-    raise ValueError(f"No training config found beside {checkpoint} or in {checkpoint.parent.parent}. "
-                     "Provide --training_config; current repository configs are not used as a fallback.")
-
-
 def load_evaluation_config(args, extra_overrides):
     """Load trained settings, apply collection-style randomization defaults, then CLI settings."""
     import hydra
     from omegaconf import OmegaConf
 
-    resolvers = {
-        "eq": lambda x, y: x.lower() == y.lower(),
-        "contains": lambda x, y: x.lower() in y.lower(),
-        "if": lambda pred, a, b: a if pred else b,
-        "resolve_default": lambda default, arg: default if arg == "" else arg,
-    }
-    for name, resolver in resolvers.items():
-        if not OmegaConf.has_resolver(name):
-            OmegaConf.register_new_resolver(name, resolver)
+    register_resolvers()
     saved = OmegaConf.load(args.training_config)
     if "defaults" in saved or not all(key in saved for key in ("task", "train")):
         raise ValueError("--training_config must be a complete training snapshot containing task and train")
@@ -119,7 +94,7 @@ def load_evaluation_config(args, extra_overrides):
     runtime_settings = {
         "headless": args.headless, "sim_device": args.device, "rl_device": args.device,
         "seed": args.seed, "test": True, "wandb.enabled": False, "task.on_evaluation": True,
-        "train.algo": "PPO" if args.stage == 1 else "ProprioAdapt",
+        "train.algo": STAGE_ALGOS[args.stage],
         "train.ppo.proprio_adapt": args.stage == 2,
         "task.env.numEnvs": args.num_envs,
         # The base task terminates at max_episode_length - 1.
@@ -155,8 +130,7 @@ def run_evaluation(args, extra_overrides, simulation_app):
     import torch
     from omegaconf import OmegaConf
 
-    from hora.algo.models.models import ActorCritic
-    from hora.algo.models.running_mean_std import RunningMeanStd
+    from hora.algo.inference import load_policy
     from hora.tasks.isaaclab.allegro_hand_hora_env import build_hora_env_cfg
     from hora.tasks.isaaclab.wrapper import HoraDirectEnvWrapper
     from hora.utils.misc import set_seed
@@ -211,27 +185,7 @@ def run_evaluation(args, extra_overrides, simulation_app):
         if raw_env.max_episode_length - 1 != args.episode_steps:
             raise RuntimeError("Environment timeout differs from requested episode_steps")
         env = HoraDirectEnvWrapper(raw_env, task_cfg)
-        device = cfg.rl_device
-        net_config = {
-            "actor_units": cfg.train.network.mlp.units,
-            "priv_mlp_units": cfg.train.network.priv_mlp.units,
-            "actions_num": env.action_space.shape[0], "input_shape": env.observation_space.shape,
-            "priv_info": cfg.train.ppo.priv_info, "proprio_adapt": cfg.train.ppo.proprio_adapt,
-            "priv_info_dim": cfg.train.ppo.priv_info_dim,
-        }
-        model = ActorCritic(net_config).to(device)
-        obs_normalizer = RunningMeanStd(env.observation_space.shape).to(device)
-        checkpoint = torch.load(str(args.checkpoint), map_location=device)
-        model.load_state_dict(checkpoint["model"])
-        obs_normalizer.load_state_dict(checkpoint["running_mean_std"])
-        model.eval()
-        obs_normalizer.eval()
-        history_normalizer = None
-        if args.stage == 2:
-            history_normalizer = RunningMeanStd((env.prop_hist_len, 32)).to(device)
-            history_normalizer.load_state_dict(checkpoint["sa_mean_std"])
-            history_normalizer.eval()
-        del checkpoint
+        policy = load_policy(cfg, env)
 
         raw_env.capture_initial_tactile_render()
         metadata["control_dt_seconds"] = raw_env.step_dt
@@ -264,13 +218,8 @@ def run_evaluation(args, extra_overrides, simulation_app):
         raw_env.evaluation_callback = observe_step
         with torch.inference_mode():
             while len(episodes) < args.num_episodes and simulation_app.is_running():
-                inputs = {"obs": obs_normalizer(obs["obs"])}
-                if history_normalizer is None:
-                    inputs["priv_info"] = obs["priv_info"]
-                else:
-                    inputs["proprio_hist"] = history_normalizer(obs["proprio_hist"].detach())
                 previous_count = len(episodes)
-                obs, _, _, _ = env.step(model.act_inference(inputs).clamp(-1, 1))
+                obs, _, _, _ = env.step(policy(obs))
                 if len(episodes) > previous_count:
                     save_report(output_dir, episodes, metadata, "running")
                     for row in episodes[previous_count:]:
@@ -321,7 +270,7 @@ def main():
     if not args.checkpoint.is_file():
         parser.error(f"Checkpoint does not exist: {args.checkpoint}")
     try:
-        args.training_config = find_training_config(args.checkpoint, args.training_config)
+        args.training_config = find_training_config(args.checkpoint, args.training_config, stage=args.stage)
     except ValueError as exc:
         parser.error(str(exc))
     if args.output_dir is None:

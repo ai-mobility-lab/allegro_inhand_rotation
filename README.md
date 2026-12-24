@@ -334,7 +334,9 @@ stages, includes early failures, and defaults to a 1% active-pixel threshold.
 
 #### 시각화 (육안 검사)
 
-GUI를 통해 64개 환경을 렌더링하여 정책 동작을 육안으로 확인합니다. 보다 명확한 관찰을 위해 대부분의 랜덤화가 비활성화됩니다.
+`scripts/visualize_policy.py`는 기본적으로 1단계에서 2개, 2단계에서 64개 환경을 GUI로 표시합니다. 물체 크기 랜덤화는 유지하고 질량, 무게중심, 마찰, PD 게인 랜덤화와 외력은 비활성화합니다.
+
+`outputs/LeftAllegroHandDigitContactHora/<RUN_NAME>/`에서 해당 단계의 `stage1_nn/best.pth` 또는 `stage2_nn/best.pth`를 읽습니다. 체크포인트 폴더를 먼저 검색한 뒤 실행 폴더에서 `config.yaml`과 `config_*.yaml` 중 `train.algo`가 일치하는 설정을 찾습니다. 1단계는 `PPO`, 2단계는 `ProprioAdapt`입니다. 시각화는 실행 폴더에 로그나 TensorBoard 파일을 생성하지 않습니다.
 
 ```bash
 # 1단계 (Teacher 정책)
@@ -342,6 +344,10 @@ GUI를 통해 64개 환경을 렌더링하여 정책 동작을 육안으로 확�
 
 # 2단계 (Student 정책)
 ./scripts/vis_s2.sh my_experiment  # RUN_NAME
+
+# 같은 단계의 설정 파일이 여러 개이면 출력된 경로 중 하나를 지정합니다.
+./scripts/vis_s1.sh my_experiment --training_config \
+  outputs/LeftAllegroHandDigitContactHora/my_experiment/config_12211602_ba152b7.yaml
 ```
 
 <p align="center">

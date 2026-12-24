@@ -12,10 +12,10 @@ def grasp_com_penalty(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return a cost in [0, 1] and an (env,) geometry validity mask.
 
-    Fingertip positions are (env, 4, 3), ordered index, middle, ring, thumb;
-    COM is (env, 3), and radius is (env,). Positions and COM use the world
-    frame and the same length unit. No contact forces or contact-validity
-    gates are required.
+    World-frame contact points are (env, 4, 3), ordered index, middle, ring,
+    thumb, with NaNs for missing contacts. COM is (env, 3) in the same frame
+    and radius is (env,). A thumb-middle or index-ring line requires two
+    finite contacts separated by more than 1e-6.
 
     For nonparallel pair lines, project their COM-to-line vectors onto the
     common unit normal n. The cost is clamp(s0 * s1 / radius**2, 0, 1), where
@@ -28,10 +28,12 @@ def grasp_com_penalty(
     World Z need not be perpendicular to either line: the fallback measures
     midpoint height offsets, not shortest COM-to-line distances. The branch
     at 0.2 is hard. projected=False uses the unprojected dot product of the
-    two shortest COM-to-line vectors for every sample.
+    two shortest COM-to-line vectors when both pairs are available.
 
-    All positions/COM/radii must be finite, radius positive, and both lines
-    longer than 1e-6. Invalid samples return zero cost.
+    With one line, the cost is clamp(v.z / radius, 0, 1)**2, where
+    v points from COM to the closest point on the infinite line. With no
+    line, cost is one and validity is false. Invalid COM or radius makes
+    geometry invalid and gives zero cost when a line is available.
     """
     first, second = [3, 0], [1, 2]
     finite = torch.isfinite(positions).all(dim=-1)
@@ -41,11 +43,14 @@ def grasp_com_penalty(
     com = torch.where(finite_com.unsqueeze(-1), object_com, 0.0)
     radius = torch.where(valid_radius, object_radius, 1.0)
 
-    line = p[:, second] - p[:, first]
+    start, end = p[:, first], p[:, second]
+    line = end - start
     length = line.norm(dim=-1)
-    u = F.normalize(line, dim=-1, eps=1e-8)
+    pairs = finite[:, first] & finite[:, second] & (length > 1e-6)
+    u = line / length.clamp_min(1e-8).unsqueeze(-1)
     # Midpoints make the calculation symmetric under swapping pair endpoints.
-    relative = 0.5 * (p[:, first] + p[:, second]) - com[:, None, :]
+    relative = 0.5 * (start + end) - com[:, None, :]
+    v = relative - (relative * u).sum(dim=-1, keepdim=True) * u
     if projected:
         cross = torch.cross(u[:, 0], u[:, 1], dim=-1)
         cross_norm = cross.norm(dim=-1, keepdim=True)
@@ -57,14 +62,14 @@ def grasp_com_penalty(
         s = (relative * n[:, None, :]).sum(dim=-1)
         score = s[:, 0] * s[:, 1]
     else:
-        v = relative - (relative * u).sum(dim=-1, keepdim=True) * u
         score = (v[:, 0] * v[:, 1]).sum(dim=-1)
 
-    cost = (score / radius.square().clamp_min(1e-12)).clamp(0.0, 1.0)
-    valid = (
-        finite.all(dim=-1)
-        & finite_com
-        & valid_radius
-        & (length > 1e-6).all(dim=-1)
-    )
-    return torch.where(valid, cost, 0.0), valid
+    two_pair_cost = score / radius.square().clamp_min(1e-12)
+    # Only the height above the COM contributes to the quadratic penalty.
+    height = torch.where(pairs[:, 0], v[:, 0, 2], v[:, 1, 2])
+    one_pair_cost = (height / radius).clamp_min(0.0).square()
+    cost = torch.where(pairs.all(dim=-1), two_pair_cost, one_pair_cost).clamp(0.0, 1.0)
+    has_pair = pairs.any(dim=-1)
+    valid = has_pair & finite_com & valid_radius
+    cost = torch.where(valid, cost, 1.0)
+    return torch.where(has_pair, cost, 1.0), valid
