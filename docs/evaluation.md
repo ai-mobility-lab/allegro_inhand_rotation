@@ -34,24 +34,99 @@ To evaluate all `best.pth` checkpoints under
 in its name, use the batch launcher:
 
 ```bash
-bash scripts/eval_all_best.sh --dry-run 0 1
-bash scripts/eval_all_best.sh 0 1
+bash scripts/eval_all_best.sh --dry-run
+bash scripts/eval_all_best.sh
 ```
 
-Omit GPU IDs to use all GPUs reported by `nvidia-smi`. Leave
+To evaluate only observation variants, use:
+
+```bash
+bash scripts/eval_obs_variants.sh --dry-run
+bash scripts/eval_obs_variants.sh
+```
+
+This wrapper selects run names containing an underscore-delimited `obs` token,
+optionally followed by digits, such as `_obs4_`, `_obs2_`, `_obs0_`, or `_obs_`.
+It includes both stages' `best.pth` checkpoints, excludes backup folders, and
+uses the same settings, GPU recovery, and result layout as the main launcher.
+It also accepts `--num-envs`, `--num-processes`, GPU IDs, and `--retry-from` to limit a retry batch
+to observation variants.
+
+The default is GPU **0**. The imported December 25 batch's USDRT logs explicitly
+reject `cuda:1`, while all 18 completed evaluations used `cuda:0`. Explicit IDs
+such as `0 1` still enable parallel workers for installations that support them. Leave
 `CUDA_VISIBLE_DEVICES` unset; the launcher passes each GPU index through
-IsaacLab's `--device cuda:N`. Each GPU evaluates its assigned checkpoints
-sequentially, while GPUs run concurrently. Both stages are included, using each
+IsaacLab's `--device cuda:N`. By default, each selected GPU runs one evaluation
+at a time. Set `--num-processes N` to choose the **total** concurrent evaluation
+limit. Workers are assigned to the GPU list round-robin, so multiple workers
+can share a GPU. For example:
+
+```bash
+# Two evaluations concurrently on GPU 0:
+bash scripts/eval_obs_variants.sh --num-processes 2
+bash scripts/eval_failed.sh --num-processes 2
+bash scripts/eval_all_best.sh --num-processes 2
+
+# Four evaluations total, two per GPU (on installations supporting cuda:1):
+bash scripts/eval_all_best.sh --num-processes 4 0 1
+```
+
+Each process uses its own `--num-envs` environments and writes a separate
+checkpoint's results. For example, two processes at the default 25 environments
+run 50 environments in total. The launcher starts fewer workers if fewer
+checkpoints are selected. Both stages are included, using each
 checkpoint's saved object and grasp-cache settings and the override
 `task.env.reset_height_threshold=0.590`. Other evaluation settings retain
-`eval.sh` defaults (25 environments, 100 episodes, 600 steps).
+`eval.sh` defaults (25 environments, 100 episodes, 600 steps). Use `--num-envs 4`
+to reduce memory demand if needed; this changes environment/episode allocation
+and can change sampled trajectories, so it is not applied automatically.
 
 Each invocation saves results in
 `outputs/evaluation/results/batch_<timestamp>_<pid>/stage<N>/<run>/`, preserving
 existing evaluations. Per-checkpoint logs are in the batch's
-`logs/stage<N>/<run>.log`. Failures do not stop other evaluations; the launcher
-returns a nonzero exit status if any evaluation failed. A dry run prints commands
-without starting IsaacLab or creating output directories.
+`logs/stage<N>/<run>.log`. Completion requires a `summary.json` with
+`status=complete` and all requested episodes, even if the process exits zero.
+The launcher retries killed/OOM processes, unsupported-device errors, and zero
+exits without complete reports **once on GPU 0**, after all workers have exited.
+When USDRT rejects a device, its remaining assigned jobs are also deferred to
+GPU 0. Fallback outputs and logs use the same layout under the new batch's
+`retry_gpu0/` directory. These recovery attempts run sequentially, even with
+`--num-processes`, to reduce contention after a failure. A device rejected by
+USDRT is disabled for all workers sharing it; already-running jobs may finish.
+Configuration errors are not
+automatically retried; repair the config first. A nonzero final exit means at
+least one checkpoint still lacks a complete report.
+
+To retry only incomplete jobs from the imported batch:
+
+```bash
+bash scripts/eval_failed.sh --dry-run
+bash scripts/eval_failed.sh
+```
+
+This wrapper selects `batch_20261225_013302_3808681` by default. To select a
+different batch, including a subsequent retry batch:
+
+```bash
+bash scripts/eval_failed.sh --retry-from outputs/evaluation/results/batch_OTHER
+```
+
+The selector checks original and fallback reports, excludes completed jobs,
+and reconstructs checkpoint paths relative to this checkout, so imported
+`/home/changsik/...` paths are not used. Run it on the host containing the
+checkpoints and repaired training configs. Missing local checkpoints remain
+listed and are reported as failures rather than silently dropped. Each retry
+invocation creates a fresh batch; it does not modify the source batch. Point a
+later retry at the newest batch to avoid repeating jobs recovered there.
+
+`checkpoints.txt` records all scheduled jobs, including those not yet launched
+when a new batch is interrupted. Legacy batches without a manifest are inspected
+through their logs and reports; jobs with neither cannot be inferred. The status
+helper uses standard-library Python 3, without importing IsaacLab. A dry run
+prints commands without starting IsaacLab or creating output directories.
+
+See the [December 25 batch analysis](evaluation_batch_20261225.md) for the
+failure list and evidence behind the GPU-0 default.
 
 The hand URDF and grasp-cache name also come from that snapshot. DIGIT training
 supports `task.env.asset.handVariant=custom` (default) or `neuralfeels`, with

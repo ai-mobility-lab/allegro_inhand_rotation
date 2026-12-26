@@ -9,11 +9,11 @@ env:
     # Match privInfo.contactVariant: obs0_17..obs4_17 -> 17; obs_21 -> 21.
     # With contactVariant=null: 9 object-only, 13 center distances,
     # 17 binary contacts + origin distances, 21 normal xyz, 25 normal xyz + friction.
-    privInfoDim: 9
+    privInfoDim: 17
   privInfo:
     # null preserves dimension-based layouts and contact.minContactForce.
     # Named variants use fixed thresholds from docs/digit_contact_hora.md.
-    contactVariant: null  # obs0_17, obs1_17, obs2_17, obs3_17, obs4_17, obs_21
+    contactVariant: obs0_17  # obs0_17, obs1_17, obs2_17, obs3_17, obs4_17, obs_21
   contact:
     minContactForce: 0.01  # N; binary contact requires normal force above this
     forceMax: 1.0  # N; per-pad continuous contact score saturates at here
@@ -33,7 +33,7 @@ env:
     objectRadius: 0.04  # m at object scale 1; multiplied by each environment's object scale
   reward:
     antipodalPenaltyScale: -1.0  # times continuous cost in [0, 1]; 0 disables
-    graspComPenaltyScale: 0.2  # times radius-normalized cost in [0, 1]; 0 disables
+    graspComPenaltyScale: -0.2  # times radius-normalized cost in [0, 1]; 0 disables
     fallPenaltyScale: 0.0  # added once on fall termination; 0 disables the penalty
     angvelClipMin: -0.5
     angvelClipMax: 0.5

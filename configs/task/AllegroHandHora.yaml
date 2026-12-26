@@ -83,7 +83,7 @@ env:
     # sampleProb: [0.35, 0.2, 0.45]
     # type: "cylinder_default"
     # sampleProb: [1.0]
-    type: "ycb_014_lemon"
+    type: "ycb_large_dice"
     sampleProb: [1.0]
 
   asset:
